@@ -277,7 +277,7 @@ Some retrieval methods accept an optional filter to keep only specific kinds of 
 CRUD for **buckets**, the persistent containers that hold extracted documents for chunking, embedding, and vector-store jobs. Those modules always read from a `bucket_uid`, never from raw extraction request UIDs — create a bucket once, attach extraction outputs to it with `buckets.add_sources`, and reuse it across runs.
 
 - `client.management.buckets.create(name="my-bucket")`
-Create a new bucket.
+Create a new bucket. `name` is 1 to 200 characters and not only whitespace (checked before the call).
 
 - `client.management.buckets.list()`
 List all buckets owned by the API key.
@@ -289,10 +289,10 @@ Retrieve a single bucket.
 Delete a bucket.
 
 - `client.management.buckets.add_sources(bucket_uid, sources=[{"request_uid": "...", "doc_uids": [...]}, ...])`
-Attach extraction request UIDs (and optionally specific document UIDs) to a bucket. After this call the bucket is a valid input for chunking / embedding / vector-store jobs. Returns `None`.
+Attach extraction request UIDs (and optionally specific document UIDs) to a bucket. Every `request_uid` and `doc_uids` entry must be a UUID (checked before the call). A source without `doc_uids` means every document of the request. After this call the bucket is a valid input for chunking / embedding / vector-store jobs. Returns `None`.
 
 - `client.management.buckets.rename(bucket_uid, name="new name")`
-Rename a bucket. Returns `{"bucket_uid", "name"}` with the new name.
+Rename a bucket. Same name rule as `create`. Returns `{"bucket_uid", "name"}` with the new name.
 
 - `client.management.buckets.remove_document(bucket_uid, request_uid="...", doc_uid="...")`
 Remove one document from a bucket; the extraction itself is kept. A source attached without `doc_uids` becomes the explicit list of its documents minus `doc_uid`, and a source left with no document is dropped. Removing a document the bucket does not hold changes nothing. Returns `None`. If the source holds every document of an extraction that has not registered all its documents yet, the call raises `NeuroLinkerAPIError` with `status_code == 409`: retry once the extraction has finished.

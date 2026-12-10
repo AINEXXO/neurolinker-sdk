@@ -13,7 +13,14 @@ from neurolinker_sdk import (
 )
 
 BUCKET_UID = "bkt_00000000-0000-0000-0000-000000000000"
-REQUEST_UID = "req_00000000-0000-0000-0000-000000000000"
+REQUEST_UID = "00000000-0000-4000-8000-000000000001"
+REQUEST_UID_2 = "00000000-0000-4000-8000-000000000002"
+DOC_UID_1 = "00000000-0000-4000-8000-0000000000d1"
+DOC_UID_3 = "00000000-0000-4000-8000-0000000000d3"
+
+
+def _no_http(_: httpx.Request) -> httpx.Response:
+    raise AssertionError("HTTP call must not happen for client-side validation")
 
 
 # ---------------------------------------------------------------------------
@@ -93,8 +100,8 @@ def test_buckets_add_sources_sync_returns_none_on_204() -> None:
         return httpx.Response(204, request=request)
 
     sources = [
-        {"request_uid": REQUEST_UID, "doc_uids": ["doc_1", "doc_3"]},
-        {"request_uid": "req_two", "doc_uids": None},
+        {"request_uid": REQUEST_UID, "doc_uids": [DOC_UID_1, DOC_UID_3]},
+        {"request_uid": REQUEST_UID_2, "doc_uids": None},
     ]
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as http_client:
@@ -127,6 +134,55 @@ def test_buckets_add_sources_rejects_missing_request_uid() -> None:
                 client.management.buckets.add_sources(
                     BUCKET_UID, sources=[{"doc_uids": ["d"]}]
                 )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        {"request_uid": "req_two"},
+        {"request_uid": REQUEST_UID, "doc_uids": ["doc_1"]},
+        {"request_uid": REQUEST_UID, "doc_uids": DOC_UID_1},
+    ],
+)
+def test_buckets_add_sources_rejects_non_uuid_ids(source: dict) -> None:
+    with httpx.Client(transport=httpx.MockTransport(_no_http)) as http_client:
+        with NeuroLinker(token="nl_dummy", http_client=http_client, timeout_s=1.0) as client:
+            with pytest.raises(NeuroLinkerConfigError):
+                client.management.buckets.add_sources(BUCKET_UID, sources=[source])
+
+
+@pytest.mark.parametrize("name", ["   ", "x" * 201])
+def test_buckets_create_and_rename_reject_invalid_name(name: str) -> None:
+    with httpx.Client(transport=httpx.MockTransport(_no_http)) as http_client:
+        with NeuroLinker(token="nl_dummy", http_client=http_client, timeout_s=1.0) as client:
+            with pytest.raises(NeuroLinkerConfigError):
+                client.management.buckets.create(name=name)
+            with pytest.raises(NeuroLinkerConfigError):
+                client.management.buckets.rename(BUCKET_UID, name=name)
+
+
+@pytest.mark.asyncio
+async def test_buckets_create_async_rejects_too_long_name() -> None:
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_no_http)) as http_client:
+        async with AsyncNeuroLinker(
+            token="nl_dummy", http_client=http_client, timeout_s=1.0
+        ) as client:
+            with pytest.raises(NeuroLinkerConfigError, match="200"):
+                await client.management.buckets.create(name="x" * 201)
+
+
+def test_buckets_create_accepts_200_char_name() -> None:
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(201, json={"bucket_uid": BUCKET_UID, "name": "x"}, request=request)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http_client:
+        with NeuroLinker(token="nl_dummy", http_client=http_client, timeout_s=1.0) as client:
+            client.management.buckets.create(name="x" * 200)
+
+    assert captured["body"] == {"name": "x" * 200}
 
 
 # ---------------------------------------------------------------------------
@@ -388,6 +444,8 @@ async def test_buckets_remove_document_async_surfaces_409() -> None:
         ("", SOURCE_REQUEST_UID, SOURCE_DOC_UID),
         (BUCKET_UID, "", SOURCE_DOC_UID),
         (BUCKET_UID, SOURCE_REQUEST_UID, ""),
+        (BUCKET_UID, "req_1", SOURCE_DOC_UID),
+        (BUCKET_UID, SOURCE_REQUEST_UID, "doc_1"),
     ],
 )
 def test_buckets_remove_document_rejects_empty_inputs(
