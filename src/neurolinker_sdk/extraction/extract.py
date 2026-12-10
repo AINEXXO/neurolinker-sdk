@@ -120,7 +120,7 @@ class ExtractResource:
 
         ``table_reread`` re-reads every page that has a table or a chart with a large
         vision model and keeps its reading of those tables and chart data: more
-        accurate, slower, and costs more credits. ``False`` keeps the layout model's
+        accurate and slower. ``False`` keeps the layout model's
         reading. Omit (``None``) to use the backend default (``True``).
 
         This method enforces the contract by:
