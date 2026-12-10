@@ -5,7 +5,12 @@ import json
 import httpx
 import pytest
 
-from neurolinker_sdk import AsyncNeuroLinker, NeuroLinker, NeuroLinkerConfigError
+from neurolinker_sdk import (
+    AsyncNeuroLinker,
+    NeuroLinker,
+    NeuroLinkerAPIError,
+    NeuroLinkerConfigError,
+)
 
 BUCKET_UID = "bkt_00000000-0000-0000-0000-000000000000"
 REQUEST_UID = "req_00000000-0000-0000-0000-000000000000"
@@ -224,3 +229,176 @@ async def test_buckets_delete_async_returns_none_on_204() -> None:
             ret = await client.management.buckets.delete(BUCKET_UID)
 
     assert ret is None
+
+
+# ---------------------------------------------------------------------------
+# rename
+# ---------------------------------------------------------------------------
+
+
+def test_buckets_rename_sync_sends_patch() -> None:
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        captured["method"] = request.method
+        captured["body"] = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(
+            200, json={"bucket_uid": BUCKET_UID, "name": "Renamed"}, request=request
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http_client:
+        with NeuroLinker(token="nl_dummy", http_client=http_client, timeout_s=1.0) as client:
+            resp = client.management.buckets.rename(BUCKET_UID, name="Renamed")
+
+    assert captured["method"] == "PATCH"
+    assert captured["url"].endswith(f"/v1/management/buckets/{BUCKET_UID}")
+    assert captured["body"] == {"name": "Renamed"}
+    assert resp == {"bucket_uid": BUCKET_UID, "name": "Renamed"}
+
+
+@pytest.mark.asyncio
+async def test_buckets_rename_async_sends_patch() -> None:
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["method"] = request.method
+        captured["body"] = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(
+            200, json={"bucket_uid": BUCKET_UID, "name": "KB 2"}, request=request
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        async with AsyncNeuroLinker(
+            token="nl_dummy", http_client=http_client, timeout_s=1.0
+        ) as client:
+            resp = await client.management.buckets.rename(BUCKET_UID, name="KB 2")
+
+    assert captured["method"] == "PATCH"
+    assert captured["body"] == {"name": "KB 2"}
+    assert resp["name"] == "KB 2"
+
+
+@pytest.mark.parametrize("bucket_uid,name", [("", "ok"), (BUCKET_UID, "")])
+def test_buckets_rename_rejects_empty_inputs(bucket_uid: str, name: str) -> None:
+    def handler(_: httpx.Request) -> httpx.Response:
+        raise AssertionError("HTTP call must not happen for client-side validation")
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http_client:
+        with NeuroLinker(token="nl_dummy", http_client=http_client, timeout_s=1.0) as client:
+            with pytest.raises(NeuroLinkerConfigError):
+                client.management.buckets.rename(bucket_uid, name=name)
+
+
+# ---------------------------------------------------------------------------
+# remove_document
+# ---------------------------------------------------------------------------
+
+SOURCE_REQUEST_UID = "0b8e7c52-5d1e-4f0a-9a43-2f6f2f1c7a10"
+SOURCE_DOC_UID = "6f3d1e2a-8b7c-4d5e-9f01-23456789abcd"
+
+
+def test_buckets_remove_document_sync_sends_delete_with_json_body() -> None:
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        captured["method"] = request.method
+        captured["content_type"] = request.headers.get("content-type")
+        captured["body"] = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(204, request=request)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http_client:
+        with NeuroLinker(token="nl_dummy", http_client=http_client, timeout_s=1.0) as client:
+            ret = client.management.buckets.remove_document(
+                BUCKET_UID, request_uid=SOURCE_REQUEST_UID, doc_uid=SOURCE_DOC_UID
+            )
+
+    assert ret is None
+    assert captured["method"] == "DELETE"
+    assert captured["url"].endswith(f"/v1/management/buckets/{BUCKET_UID}/sources/document")
+    assert captured["content_type"] == "application/json"
+    assert captured["body"] == {"request_uid": SOURCE_REQUEST_UID, "doc_uid": SOURCE_DOC_UID}
+
+
+@pytest.mark.asyncio
+async def test_buckets_remove_document_async_sends_delete_with_json_body() -> None:
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["method"] = request.method
+        captured["url"] = str(request.url)
+        captured["body"] = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(204, request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        async with AsyncNeuroLinker(
+            token="nl_dummy", http_client=http_client, timeout_s=1.0
+        ) as client:
+            ret = await client.management.buckets.remove_document(
+                BUCKET_UID, request_uid=SOURCE_REQUEST_UID, doc_uid=SOURCE_DOC_UID
+            )
+
+    assert ret is None
+    assert captured["method"] == "DELETE"
+    assert captured["url"].endswith(f"/v1/management/buckets/{BUCKET_UID}/sources/document")
+    assert captured["body"] == {"request_uid": SOURCE_REQUEST_UID, "doc_uid": SOURCE_DOC_UID}
+
+
+def _source_not_ready(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(
+        409,
+        json={"detail": "The extraction has not registered every document yet"},
+        request=request,
+    )
+
+
+def test_buckets_remove_document_sync_surfaces_409() -> None:
+    with httpx.Client(transport=httpx.MockTransport(_source_not_ready)) as http_client:
+        with NeuroLinker(token="nl_dummy", http_client=http_client, timeout_s=1.0) as client:
+            with pytest.raises(NeuroLinkerAPIError) as exc_info:
+                client.management.buckets.remove_document(
+                    BUCKET_UID, request_uid=SOURCE_REQUEST_UID, doc_uid=SOURCE_DOC_UID
+                )
+
+    assert exc_info.value.status_code == 409
+    assert exc_info.value.method == "DELETE"
+    assert exc_info.value.response_json == {
+        "detail": "The extraction has not registered every document yet"
+    }
+
+
+@pytest.mark.asyncio
+async def test_buckets_remove_document_async_surfaces_409() -> None:
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_source_not_ready)) as http_client:
+        async with AsyncNeuroLinker(
+            token="nl_dummy", http_client=http_client, timeout_s=1.0
+        ) as client:
+            with pytest.raises(NeuroLinkerAPIError) as exc_info:
+                await client.management.buckets.remove_document(
+                    BUCKET_UID, request_uid=SOURCE_REQUEST_UID, doc_uid=SOURCE_DOC_UID
+                )
+
+    assert exc_info.value.status_code == 409
+
+
+@pytest.mark.parametrize(
+    "bucket_uid,request_uid,doc_uid",
+    [
+        ("", SOURCE_REQUEST_UID, SOURCE_DOC_UID),
+        (BUCKET_UID, "", SOURCE_DOC_UID),
+        (BUCKET_UID, SOURCE_REQUEST_UID, ""),
+    ],
+)
+def test_buckets_remove_document_rejects_empty_inputs(
+    bucket_uid: str, request_uid: str, doc_uid: str
+) -> None:
+    def handler(_: httpx.Request) -> httpx.Response:
+        raise AssertionError("HTTP call must not happen for client-side validation")
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http_client:
+        with NeuroLinker(token="nl_dummy", http_client=http_client, timeout_s=1.0) as client:
+            with pytest.raises(NeuroLinkerConfigError):
+                client.management.buckets.remove_document(
+                    bucket_uid, request_uid=request_uid, doc_uid=doc_uid
+                )
