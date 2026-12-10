@@ -145,7 +145,7 @@ The SDK groups the API into six modules reachable as attributes on the client:
 | Module | Purpose |
 |---|---|
 | `extraction` | PDF extraction — full and field-based |
-| `management` | Bucket CRUD |
+| `management` | Bucket CRUD and saved third-party keys |
 | `chunking` | Chunking jobs |
 | `embedding` | Embedding jobs |
 | `vector_store` | Vector-store collections and load jobs |
@@ -296,6 +296,14 @@ Rename a bucket. Returns `{"bucket_uid", "name"}` with the new name.
 
 - `client.management.buckets.remove_document(bucket_uid, request_uid="...", doc_uid="...")`
 Remove one document from a bucket; the extraction itself is kept. A source attached without `doc_uids` becomes the explicit list of its documents minus `doc_uid`, and a source left with no document is dropped. Removing a document the bucket does not hold changes nothing. Returns `None`. If the source holds every document of an extraction that has not registered all its documents yet, the call raises `NeuroLinkerAPIError` with `status_code == 409`: retry once the extraction has finished.
+
+**Saved third-party keys.** An `api_key` you pass on the `VectorDBConfig` of a `vector_store.jobs.create` call or on an external `EmbeddingVector` is kept for your account (one per vector DB service, e.g. `pinecone`; one per embedding `field_name`, e.g. `embedding-text_dense`) until you delete it. The values are never returned.
+
+- `client.management.external_keys.list()`
+List the saved keys: `{"keys": [{"name", "kind", "service", "vector_field", "created_at", "updated_at"}, ...]}`. `kind` is `"vector_db"` or `"embedding"`; `vector_field` is set for embedding keys.
+
+- `client.management.external_keys.delete(name)`
+Delete a saved key (and every version of it) by the `name` from `list()`, e.g. `"pinecone"` or `"embedding-text_dense"`. Names are letters, digits, `_` and `-`; anything else is rejected before the call. Idempotent: deleting a key that is already gone also succeeds. A run still waiting to use the key fails. Returns `None`.
 
 
 ## Chunking
