@@ -372,7 +372,7 @@ The available internal models and the vector types each one supports are listed 
 
 ### Available fields per modality
 
-`inputs` is the list of chunk fields concatenated before being passed to the embedding model. Each field is only valid on the content types marked below — using a field on the wrong content type is rejected at submit time.
+`inputs` is the list of chunk fields concatenated before being passed to the embedding model; it needs at least one field. Each field is only valid on the content types marked below — using a field on the wrong content type is rejected at submit time.
 
 | Field | Text | Image | Table | Description |
 |---|:---:|:---:|:---:|---|
@@ -457,7 +457,7 @@ client.embedding.jobs.create(
 ```
 
 Conventions worth knowing:
-- `field_name` cannot start with `item_` or `chunk_` — those prefixes are reserved for internal fields. This is the name you reference later as `source` in a `FieldMapping` when loading into a vector store, so keep it stable across runs of the same project.
+- `field_name` cannot start with `item_`, `chunk_` or `meta_` (those prefixes are reserved for internal fields) and must be unique across the whole request, since each one becomes its own output column. This is the name you reference later as `source` in a `FieldMapping` when loading into a vector store, so keep it stable across runs of the same project.
 - `Content.vectors` is the inner list of vectors to compute for that content block.
 - Internal Ainexxo models use `model_name="ainexxo-..."` and omit `api_key`.
 - External LiteLLM models use the LiteLLM `model_name` as-is and carry their own `api_key` directly on each `EmbeddingVector`. See the [LiteLLM supported embedding models](https://docs.litellm.ai/docs/embedding/supported_embedding) for valid model names.

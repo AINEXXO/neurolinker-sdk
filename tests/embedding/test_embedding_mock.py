@@ -236,6 +236,32 @@ def test_create_job_rejects_invalid_embeddings() -> None:
             client.embedding.jobs.create(bucket_uid=BUCKET_UID, embeddings=42)  # type: ignore[arg-type]
 
 
+def test_create_job_rejects_duplicate_field_names_across_contents() -> None:
+    vector = {"vector_type": "dense", "field_name": "shared_dense", "model_name": "ainexxo-bge-m3"}
+    with NeuroLinker(token="nl_dummy", timeout_s=1.0) as client:
+        with pytest.raises(NeuroLinkerConfigError, match="shared_dense"):
+            client.embedding.jobs.create(
+                bucket_uid=BUCKET_UID,
+                embeddings=[
+                    {"content_type": "text", "inputs": ["content"], "vectors": [vector]},
+                    {"content_type": "table", "inputs": ["content"], "vectors": [vector]},
+                ],
+            )
+
+
+@pytest.mark.asyncio
+async def test_create_job_rejects_duplicate_field_names_async() -> None:
+    vector = {"vector_type": "dense", "field_name": "dup", "model_name": "ainexxo-bge-m3"}
+    async with AsyncNeuroLinker(token="nl_dummy", timeout_s=1.0) as client:
+        with pytest.raises(NeuroLinkerConfigError, match="dup"):
+            await client.embedding.jobs.create(
+                bucket_uid=BUCKET_UID,
+                embeddings=[
+                    {"content_type": "text", "inputs": ["content"], "vectors": [vector, vector]},
+                ],
+            )
+
+
 def test_create_job_rejects_empty_bucket_uid() -> None:
     with NeuroLinker(token="nl_dummy", timeout_s=1.0) as client:
         with pytest.raises(NeuroLinkerConfigError):

@@ -11,7 +11,7 @@ from pydantic import (
     model_validator,
 )
 
-_RESERVED_VECTOR_PREFIXES = ("item_", "chunk_")
+_RESERVED_VECTOR_PREFIXES = ("item_", "chunk_", "meta_")
 _ALLOWED_INPUTS_BY_CONTENT_TYPE = {
     "text": {"content", "header_path"},
     "image": {"description", "extracted_text", "image_base64", "legend", "header_path"},
@@ -56,7 +56,7 @@ class Content(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     content_type: Literal["text", "image", "table"]
-    inputs: List[str] = Field(default_factory=list)
+    inputs: List[str] = Field(min_length=1)
     vectors: List[EmbeddingVector] = Field(min_length=1)
 
     @model_validator(mode="after")

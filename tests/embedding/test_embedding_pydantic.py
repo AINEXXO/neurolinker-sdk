@@ -153,3 +153,26 @@ def test_content_builds_with_multiple_vectors() -> None:
         ],
     )
     assert len(content.vectors) == 2
+
+
+def test_embedding_vector_rejects_reserved_meta_prefix() -> None:
+    with pytest.raises(ValidationError):
+        EmbeddingVector(
+            vector_type="dense",
+            field_name="meta_dense",
+            model_name="ainexxo-bge-m3",
+        )
+
+
+@pytest.mark.parametrize("inputs", [None, []])
+def test_content_requires_at_least_one_input(inputs: list[str] | None) -> None:
+    payload: dict[str, object] = {
+        "content_type": "text",
+        "vectors": [
+            {"vector_type": "dense", "field_name": "text_dense", "model_name": "ainexxo-bge-m3"}
+        ],
+    }
+    if inputs is not None:
+        payload["inputs"] = inputs
+    with pytest.raises(ValidationError):
+        Content.model_validate(payload)
