@@ -77,7 +77,7 @@ async def test_e2e_management_buckets_crud_async() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Buckets rename + remove_document (backend 1.4) — sync + async
+# Buckets rename + remove_document (backend 1.4) - sync + async
 # ---------------------------------------------------------------------------
 
 
@@ -131,7 +131,7 @@ async def test_e2e_management_bucket_rename_and_remove_document_async() -> None:
 
 
 # ---------------------------------------------------------------------------
-# External keys — read-only list + idempotent delete of a key that never existed
+# External keys - read-only list + idempotent delete of a key that never existed
 # ---------------------------------------------------------------------------
 
 

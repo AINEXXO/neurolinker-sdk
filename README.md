@@ -164,7 +164,7 @@ PDF processing — full extraction or schema-based field extraction. The two pip
 Both reserve credits at submit time on a per-page basis (see the platform documentation for pricing).
 
 - `client.extraction.extract(documents=None, urls=None, alias=None, description=None, enrichment_mode=None, table_reread=None)`
-Submit a full-extraction job. Provide **either** `documents=[("file.pdf", b"...")]` (local PDF) **or** `urls=["https://..."]` (PDF URLs). The two are mutually exclusive — exactly one is required. Optional `enrichment_mode` is `"base"` (Picture/Table get description only) or `"turbo"` (description + `extracted_text` + `legend` with neighbouring-page context). Omit to use the backend default. Optional `table_reread` (bool) re-reads every page that has a table or a chart with a large vision model and keeps its reading of those tables and chart data: more accurate, slower (one extra model call per such page), and costs more credits. `False` keeps the layout model's reading; omit it to use the backend default (`True`).
+Submit a full-extraction job. Provide **either** `documents=[("file.pdf", b"...")]` (local PDF) **or** `urls=["https://..."]` (PDF URLs). The two are mutually exclusive - exactly one is required. Optional `enrichment_mode` is `"base"` (Picture/Table get description only) or `"turbo"` (description + `extracted_text` + `legend` with neighbouring-page context). Omit to use the backend default. Optional `table_reread` (bool) re-reads every page that has a table or a chart with a large vision model and keeps its reading of those tables and chart data: more accurate, slower (one extra model call per such page), and costs more credits. `False` keeps the layout model's reading; omit it to use the backend default (`True`).
 
 - `client.extraction.extract_fields(json_schema, documents=None, urls=None, alias=None, description=None)`
 Submit a field-extraction job. `json_schema` is required and must follow JSON Schema Draft 7 (supported subset). Provide **either** `documents=[("file.pdf", b"...")]` (local PDFs) **or** `urls=["https://..."]` (PDF URLs). Same XOR rule as `extract`. Example:
@@ -198,7 +198,7 @@ client.extraction.extract_fields(
 After completion, retrieve the extracted fields via `client.extraction.documents.fields(document_ids)`.
 
 - `client.extraction.extract_fields_from_markdown(json_schema, document_ids=None, bucket_uid=None, alias=None, description=None)`
-Extract scalar fields from the markdown of **already full-extracted** documents — no re-upload. Name the documents with **exactly one** of `document_ids` (the `document_uid` values of completed full-extraction documents) or `bucket_uid` (every document of the bucket: a source without `doc_uids` contributes every full-extraction document of its request). `json_schema` follows the same supported subset as `extract_fields`. The response carries a `document_map` mapping each source `document_uid` to a new one — poll the batch with `wait_for_request(request_uid)` and retrieve the values via `documents.scalars(new_ids)`. Use `extract_markdown_document_ids(submit_response)` to pull the new ids. Example:
+Extract scalar fields from the markdown of **already full-extracted** documents - no re-upload. Name the documents with **exactly one** of `document_ids` (the `document_uid` values of completed full-extraction documents) or `bucket_uid` (every document of the bucket: a source without `doc_uids` contributes every full-extraction document of its request). `json_schema` follows the same supported subset as `extract_fields`. The response carries a `document_map` mapping each source `document_uid` to a new one - poll the batch with `wait_for_request(request_uid)` and retrieve the values via `documents.scalars(new_ids)`. Use `extract_markdown_document_ids(submit_response)` to pull the new ids. Example:
 
 ```python
 schema = {
@@ -393,7 +393,7 @@ The available internal models and the vector types each one supports are listed 
 
 ### Available fields per modality
 
-`inputs` is the list of chunk fields concatenated before being passed to the embedding model; it needs at least one field. Each field is only valid on the content types marked below — using a field on the wrong content type is rejected at submit time.
+`inputs` is the list of chunk fields concatenated before being passed to the embedding model; it needs at least one field. Each field is only valid on the content types marked below - using a field on the wrong content type is rejected at submit time.
 
 | Field | Text | Image | Table | Description |
 |---|:---:|:---:|:---:|---|
@@ -595,7 +595,7 @@ Provider-specific settings live in two places:
 - **`FieldDef.options`** — per-field knobs (e.g. Milvus `max_length`).
 - **`CollectionSchema.options`** — collection-wide knobs (e.g. Pinecone serverless `cloud` / `region`).
 
-The common schema contract (`name`, `dtype`, `dim`, `distance`, `is_primary`, `nullable`) is portable across providers — reach for `options` only when targeting a specific provider's capability. Unknown keys are rejected.
+The common schema contract (`name`, `dtype`, `dim`, `distance`, `is_primary`, `nullable`) is portable across providers - reach for `options` only when targeting a specific provider's capability. Unknown keys are rejected.
 
 **Field options** (`FieldDef.options`):
 

@@ -250,7 +250,7 @@ async def test_retrievals_and_set_scope_async() -> None:
 
 
 # ---------------------------------------------------------------------------
-# tracks.update — PATCH /v1/eval/tracks/{track_uid} with active and/or scope
+# tracks.update - PATCH /v1/eval/tracks/{track_uid} with active and/or scope
 # ---------------------------------------------------------------------------
 
 
