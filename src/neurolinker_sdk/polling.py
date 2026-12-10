@@ -6,7 +6,11 @@ from typing import Any, Awaitable, Callable, Dict, FrozenSet, Optional
 
 from .errors import NeuroLinkerAPIError
 
-DEFAULT_TERMINAL_STATES: FrozenSet[str] = frozenset({"completed", "failed", "pending"})
+# Terminal states of the job services (chunking, embedding, vector store,
+# evaluation): ``pending`` and ``processing`` are not terminal. Extraction
+# requests have their own set (see ``extraction.module``) because they can also
+# end ``partial``.
+DEFAULT_TERMINAL_STATES: FrozenSet[str] = frozenset({"completed", "failed"})
 
 
 def _format_timeout_message(

@@ -23,6 +23,11 @@ from .status import AsyncStatusResource, StatusResource
 from .tasks import AsyncTasksResource, TasksResource
 from .zip import AsyncZipResource, ZipResource
 
+# Overall statuses of ``/v1/request-status`` that end a request: every document
+# completed, every document failed, or a mix of completed and failed
+# (``partial``). The only other value is ``processing``.
+EXTRACTION_TERMINAL_STATES = frozenset({"completed", "failed", "partial"})
+
 
 def _extraction_timeout_suffix(last: Optional[Dict[str, Any]]) -> str:
     """Return ``" Job URL: <url>"`` from a request-status payload, or ``""``."""
@@ -153,7 +158,12 @@ class ExtractionModule:
         poll_interval_s: Optional[float] = None,
         poll_max_interval_s: Optional[float] = None,
     ) -> Dict[str, Any]:
-        """Poll ``/request-status/{request_uid}`` until a terminal state or timeout."""
+        """Poll ``/request-status/{request_uid}`` until a terminal state or timeout.
+
+        Terminal states are ``completed``, ``failed`` and ``partial`` (some
+        documents completed, the others failed). Check ``status`` and each
+        ``documents[].status`` on the returned payload.
+        """
         return wait_for_terminal_status(
             fetch_status=lambda: self.status.request(request_uid),
             extract_status=extract_status,
@@ -166,6 +176,7 @@ class ExtractionModule:
                 if poll_max_interval_s is None
                 else poll_max_interval_s
             ),
+            terminal_states=EXTRACTION_TERMINAL_STATES,
             identifier=f"request {request_uid}",
             timeout_context=_extraction_timeout_suffix,
         )
@@ -301,6 +312,7 @@ class AsyncExtractionModule:
                 if poll_max_interval_s is None
                 else poll_max_interval_s
             ),
+            terminal_states=EXTRACTION_TERMINAL_STATES,
             identifier=f"request {request_uid}",
             timeout_context=_extraction_timeout_suffix,
         )

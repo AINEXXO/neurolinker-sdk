@@ -63,3 +63,49 @@ async def test_wait_for_request_completion_async_handles_transient_404() -> None
 async def test_async_static_helper_methods_are_exposed() -> None:
     assert extract_request_uid({"request_uid": "req-x"}) == "req-x"
     assert extract_document_ids({"documents": [{"id": "doc-x"}]}) == ["doc-x"]
+
+
+@pytest.mark.asyncio
+async def test_wait_for_request_async_stops_on_partial() -> None:
+    """``partial`` (some documents completed, the others failed) is terminal."""
+    attempts = iter(
+        [
+            {"status": "processing"},
+            {"status": "partial", "completed": 1, "failed": 1},
+            {"status": "completed"},
+        ]
+    )
+    calls: list[str] = []
+
+    async with AsyncNeuroLinker(
+        token="nl_dummy", timeout_s=1.0, poll_interval_s=0.0, poll_max_interval_s=0.0
+    ) as client:
+
+        async def fake_request(request_uid: str):
+            calls.append(request_uid)
+            return next(attempts)
+
+        client.extraction.status.request = fake_request
+
+        result = await client.extraction.wait_for_request("req-async")
+
+    assert result["status"] == "partial"
+    assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_wait_for_request_async_does_not_stop_on_pending() -> None:
+    """The request status is never ``pending``; it must not end the poll early."""
+    attempts = iter([{"status": "pending"}, {"status": "processing"}, {"status": "failed"}])
+
+    async with AsyncNeuroLinker(
+        token="nl_dummy", timeout_s=1.0, poll_interval_s=0.0, poll_max_interval_s=0.0
+    ) as client:
+
+        async def fake_request(_: str):
+            return next(attempts)
+
+        client.extraction.status.request = fake_request
+        result = await client.extraction.wait_for_request("req-async")
+
+    assert result["status"] == "failed"

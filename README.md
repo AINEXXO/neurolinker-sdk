@@ -224,7 +224,7 @@ Check the status of an extraction request by request UID.
 Check the status of a single document by document UID.
 
 - `client.extraction.wait_for_request(request_uid, timeout_s=None, poll_interval_s=None, poll_max_interval_s=None)`
-Polling helper that waits for terminal status (`completed`, `failed`, `pending`), handling transient `404` during early processing. Per-call overrides for timeout / poll cadence.
+Polling helper that waits for a terminal status, handling transient `404` during early processing. Terminal statuses are `completed` (every document completed), `failed` (every document failed) and `partial` (some completed, the others failed); while documents are still running the status is `processing`. On `partial`, check each `documents[].status` in the returned payload. Per-call overrides for timeout / poll cadence.
 
 - `client.extraction.documents.markdown(document_ids, content_types=None)`
 Retrieve markdown payloads for the given document IDs. `content_types` accepts `ContentType` enum values or strings.
