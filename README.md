@@ -461,6 +461,8 @@ Conventions worth knowing:
 - `Content.vectors` is the inner list of vectors to compute for that content block.
 - Internal Ainexxo models use `model_name="ainexxo-..."` and omit `api_key`.
 - External LiteLLM models use the LiteLLM `model_name` as-is and carry their own `api_key` directly on each `EmbeddingVector`. See the [LiteLLM supported embedding models](https://docs.litellm.ai/docs/embedding/supported_embedding) for valid model names.
+- `batch_size` (optional, positive integer) sets how many texts go into one provider call. Omit it to use the backend default (96), which fits the per-request input limits of most providers; lower it if a provider rejects large batches.
+- Any other key on an `EmbeddingVector` is sent as is and passed to the provider as a model parameter, e.g. `EmbeddingVector(..., model_name="openai/text-embedding-3-small", api_key="sk-...", dimensions=512)`. Check the provider's LiteLLM page for the parameters it accepts.
 
 ## Vector Store
 
