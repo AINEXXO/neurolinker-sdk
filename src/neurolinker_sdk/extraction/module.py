@@ -104,13 +104,15 @@ class ExtractionModule:
         self,
         *,
         json_schema: Dict[str, Any],
-        document_ids: List[str],
+        document_ids: Optional[List[str]] = None,
+        bucket_uid: Optional[str] = None,
         alias: Optional[str] = None,
         description: Optional[str] = None,
     ) -> Dict[str, Any]:
         return self._extract.extract_fields_from_markdown(
             json_schema=json_schema,
             document_ids=document_ids,
+            bucket_uid=bucket_uid,
             alias=alias,
             description=description,
         )
@@ -245,13 +247,15 @@ class AsyncExtractionModule:
         self,
         *,
         json_schema: Dict[str, Any],
-        document_ids: List[str],
+        document_ids: Optional[List[str]] = None,
+        bucket_uid: Optional[str] = None,
         alias: Optional[str] = None,
         description: Optional[str] = None,
     ) -> Dict[str, Any]:
         return await self._extract.extract_fields_from_markdown(
             json_schema=json_schema,
             document_ids=document_ids,
+            bucket_uid=bucket_uid,
             alias=alias,
             description=description,
         )

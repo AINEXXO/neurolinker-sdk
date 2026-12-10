@@ -62,6 +62,33 @@ def _validate_json_schema(json_schema: Any) -> None:
         raise NeuroLinkerConfigError("json_schema cannot be empty.")
 
 
+def _markdown_targets_payload(
+    document_ids: Optional[List[str]], bucket_uid: Optional[str]
+) -> Dict[str, Any]:
+    """Return the target part of an extract-fields-from-markdown body.
+
+    Exactly one of ``document_ids`` (non-empty list) and ``bucket_uid``
+    (non-empty string) must be given, as the backend requires.
+    """
+    if document_ids is not None and bucket_uid is not None:
+        raise NeuroLinkerConfigError(
+            "Invalid extract_fields_from_markdown call: provide either 'document_ids' "
+            "or 'bucket_uid', not both."
+        )
+    if document_ids is None and bucket_uid is None:
+        raise NeuroLinkerConfigError(
+            "Invalid extract_fields_from_markdown call: you must provide either "
+            "'document_ids' or 'bucket_uid'."
+        )
+    if document_ids is not None:
+        if not isinstance(document_ids, list) or not document_ids:
+            raise NeuroLinkerConfigError("document_ids must be a non-empty list.")
+        return {"document_ids": document_ids}
+    if not isinstance(bucket_uid, str) or not bucket_uid:
+        raise NeuroLinkerConfigError("bucket_uid must be a non-empty string.")
+    return {"bucket_uid": bucket_uid}
+
+
 class ExtractResource:
     def __init__(self, base_url: str, token: str, client: httpx.Client):
         self._base_url = base_url
@@ -172,7 +199,8 @@ class ExtractResource:
         self,
         *,
         json_schema: Dict[str, Any],
-        document_ids: List[str],
+        document_ids: Optional[List[str]] = None,
+        bucket_uid: Optional[str] = None,
         alias: Optional[str] = None,
         description: Optional[str] = None,
     ) -> Dict[str, Any]:
@@ -180,8 +208,14 @@ class ExtractResource:
         POST /v1/extract-fields-from-markdown
 
         Extracts scalar fields from the markdown of already full-extracted
-        documents (no upload). ``document_ids`` are the ``document_uid`` values of
-        completed full-extraction documents. The response carries a
+        documents (no upload). Name the documents with exactly one of:
+
+        - ``document_ids``: the ``document_uid`` values of completed
+          full-extraction documents;
+        - ``bucket_uid``: every document of a bucket (a source without
+          ``doc_uids`` contributes every full-extraction document of its request).
+
+        The response carries a
         ``document_map`` mapping each source ``document_uid`` to a new one — use
         the new ids for polling (``status.request`` / ``wait_for_request``) and
         retrieval (``documents.scalars``). See
@@ -189,12 +223,11 @@ class ExtractResource:
         rejected at submit (not a completed full extraction, not owned, …) are
         listed in the response's ``skipped``.
         """
-        if not document_ids:
-            raise NeuroLinkerConfigError("document_ids must be a non-empty list.")
+        targets = _markdown_targets_payload(document_ids, bucket_uid)
         _validate_json_schema(json_schema)
 
         url = _build_url(self._base_url, "/v1/extract-fields-from-markdown")
-        payload: Dict[str, Any] = {"document_ids": document_ids, "json_schema": json_schema}
+        payload: Dict[str, Any] = {**targets, "json_schema": json_schema}
         if alias:
             payload["alias"] = alias
         if description:
@@ -313,17 +346,17 @@ class AsyncExtractResource:
         self,
         *,
         json_schema: Dict[str, Any],
-        document_ids: List[str],
+        document_ids: Optional[List[str]] = None,
+        bucket_uid: Optional[str] = None,
         alias: Optional[str] = None,
         description: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Async version of :meth:`ExtractResource.extract_fields_from_markdown`."""
-        if not document_ids:
-            raise NeuroLinkerConfigError("document_ids must be a non-empty list.")
+        targets = _markdown_targets_payload(document_ids, bucket_uid)
         _validate_json_schema(json_schema)
 
         url = _build_url(self._base_url, "/v1/extract-fields-from-markdown")
-        payload: Dict[str, Any] = {"document_ids": document_ids, "json_schema": json_schema}
+        payload: Dict[str, Any] = {**targets, "json_schema": json_schema}
         if alias:
             payload["alias"] = alias
         if description:

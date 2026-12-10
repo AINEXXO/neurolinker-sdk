@@ -197,19 +197,26 @@ client.extraction.extract_fields(
 
 After completion, retrieve the extracted fields via `client.extraction.documents.fields(document_ids)`.
 
-- `client.extraction.extract_fields_from_markdown(json_schema, document_ids, alias=None, description=None)`
-Extract scalar fields from the markdown of **already full-extracted** documents — no re-upload. `document_ids` are the `document_uid` values of completed full-extraction documents; `json_schema` follows the same supported subset as `extract_fields`. The response carries a `document_map` mapping each source `document_uid` to a new one — poll the batch with `wait_for_request(request_uid)` and retrieve the values via `documents.scalars(new_ids)`. Use `extract_markdown_document_ids(submit_response)` to pull the new ids. Example:
+- `client.extraction.extract_fields_from_markdown(json_schema, document_ids=None, bucket_uid=None, alias=None, description=None)`
+Extract scalar fields from the markdown of **already full-extracted** documents — no re-upload. Name the documents with **exactly one** of `document_ids` (the `document_uid` values of completed full-extraction documents) or `bucket_uid` (every document of the bucket: a source without `doc_uids` contributes every full-extraction document of its request). `json_schema` follows the same supported subset as `extract_fields`. The response carries a `document_map` mapping each source `document_uid` to a new one — poll the batch with `wait_for_request(request_uid)` and retrieve the values via `documents.scalars(new_ids)`. Use `extract_markdown_document_ids(submit_response)` to pull the new ids. Example:
 
 ```python
+schema = {
+    "type": "object",
+    "properties": {"invoice_number": {"type": "string"}, "total_amount": {"type": "number"}},
+    "required": ["invoice_number"],
+}
+
 client.extraction.extract_fields_from_markdown(
-    json_schema={
-        "type": "object",
-        "properties": {"invoice_number": {"type": "string"}, "total_amount": {"type": "number"}},
-        "required": ["invoice_number"],
-    },
+    json_schema=schema,
     document_ids=["<completed-full-extraction-document_uid>"],
 )
+
+# Or every document of a bucket:
+client.extraction.extract_fields_from_markdown(json_schema=schema, bucket_uid="<bucket_uid>")
 ```
+
+Documents that cannot be used (not a completed full extraction, not yours, ...) are listed in the response's `skipped`; if none is left the call fails with `400`, and an unknown bucket fails with `404`.
 
 - `client.extraction.generate_schema(description)`
 Generate a JSON Schema from a natural-language description — the returned schema is ready to be passed to `extract_fields`. Example: `description="Extract invoice number, issue date, and total amount from an invoice"`.
