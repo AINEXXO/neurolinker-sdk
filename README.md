@@ -570,14 +570,18 @@ load_job = client.vector_store.jobs.create(
 client.vector_store.jobs.wait("<your-bucket-uid>", load_job["job_uid"])
 ```
 
-Supported `dtype` values: `text`, `int`, `float`, `bool`, `json`, `dense_vector` (requires `dim`), `sparse_vector`. Supported `distance` for `dense_vector`: `cosine` (default), `dot`, `euclidean`. Do not set `distance` on scalar or `sparse_vector` fields. A collection can have at most one field with `is_primary=True`.
+Supported `dtype` values: `text`, `int`, `float`, `bool`, `date` (ISO `YYYY-MM-DD`), `array` (list of text), `number_array` (list of numbers), `json`, `dense_vector` (requires `dim`), `sparse_vector`. Supported `distance` for `dense_vector`: `cosine` (default), `dot`, `euclidean`. Do not set `distance` on scalar or `sparse_vector` fields. A collection can have at most one field with `is_primary=True`.
+
+`FieldDef.nullable` (default `False`) lets records leave a scalar field empty, for example a document metadata value that a document does not have. Only non-primary scalar fields can be nullable; setting it on a vector or on the primary key is rejected. Milvus enforces it; schemaless providers ignore it.
+
+`FieldMapping.dtype` (optional) declares the scalar dtype of the target field: `text`, `int`, `float`, `bool`, `date`, `array`, `number_array` or `json`. When set, the backend converts every value to it the same way for every provider (dates to `YYYY-MM-DD`, a comma-separated string to a list, ...); a value that cannot be converted is stored as an empty field, so pair it with `nullable=True` on the `FieldDef`. Omit it to load values as they are. Example: `FieldMapping(name="issue_date", source="meta_issue_date", dtype="date")`.
 
 Provider-specific settings live in two places:
 
 - **`FieldDef.options`** — per-field knobs (e.g. Milvus `max_length`).
 - **`CollectionSchema.options`** — collection-wide knobs (e.g. Pinecone serverless `cloud` / `region`).
 
-The common schema contract (`name`, `dtype`, `dim`, `distance`, `is_primary`) is portable across providers — reach for `options` only when targeting a specific provider's capability. Unknown keys are rejected.
+The common schema contract (`name`, `dtype`, `dim`, `distance`, `is_primary`, `nullable`) is portable across providers — reach for `options` only when targeting a specific provider's capability. Unknown keys are rejected.
 
 **Field options** (`FieldDef.options`):
 

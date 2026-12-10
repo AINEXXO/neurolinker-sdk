@@ -21,8 +21,33 @@ def test_field_def_accepts_all_abstract_dtypes() -> None:
     FieldDef(name="c", dtype="float")
     FieldDef(name="d", dtype="bool")
     FieldDef(name="e", dtype="json")
+    FieldDef(name="f", dtype="date")
+    FieldDef(name="g", dtype="array")
+    FieldDef(name="h", dtype="number_array")
     FieldDef(name="v", dtype="dense_vector", dim=1024)
     FieldDef(name="s", dtype="sparse_vector")
+
+
+def test_field_def_nullable_defaults_to_false() -> None:
+    assert FieldDef(name="a", dtype="text").nullable is False
+
+
+@pytest.mark.parametrize("dtype", ["text", "int", "date", "array", "number_array", "json"])
+def test_scalar_field_can_be_nullable(dtype: str) -> None:
+    field = FieldDef(name="a", dtype=dtype, nullable=True)  # type: ignore[arg-type]
+    assert field.model_dump()["nullable"] is True
+
+
+def test_vector_fields_cannot_be_nullable() -> None:
+    with pytest.raises(ValidationError, match="nullable"):
+        FieldDef(name="v", dtype="dense_vector", dim=8, nullable=True)
+    with pytest.raises(ValidationError, match="nullable"):
+        FieldDef(name="s", dtype="sparse_vector", nullable=True)
+
+
+def test_primary_field_cannot_be_nullable() -> None:
+    with pytest.raises(ValidationError, match="nullable"):
+        FieldDef(name="id", dtype="text", is_primary=True, nullable=True)
 
 
 def test_field_def_rejects_unknown_dtype() -> None:
@@ -187,8 +212,31 @@ def test_field_mapping_forbids_extra_fields() -> None:
         FieldMapping.model_validate({
             "name": "x",
             "source": "item_id",
-            "dtype": "VARCHAR",  # legacy field, not part of the minimal API
+            "max_length": 512,
         })
+
+
+@pytest.mark.parametrize(
+    "dtype", ["text", "int", "float", "bool", "date", "array", "number_array", "json"]
+)
+def test_field_mapping_accepts_scalar_dtypes(dtype: str) -> None:
+    mapping = FieldMapping(name="x", source="meta_x", dtype=dtype)  # type: ignore[arg-type]
+    assert mapping.model_dump(exclude_none=True) == {
+        "name": "x",
+        "source": "meta_x",
+        "dtype": dtype,
+    }
+
+
+@pytest.mark.parametrize("dtype", ["VARCHAR", "dense_vector", "sparse_vector"])
+def test_field_mapping_rejects_non_scalar_dtype(dtype: str) -> None:
+    with pytest.raises(ValidationError):
+        FieldMapping(name="x", source="item_id", dtype=dtype)  # type: ignore[arg-type]
+
+
+def test_field_mapping_dtype_is_omitted_by_default() -> None:
+    dumped = FieldMapping(name="x", source="item_id").model_dump(exclude_none=True)
+    assert "dtype" not in dumped
 
 
 # ---------------------------------------------------------------------------

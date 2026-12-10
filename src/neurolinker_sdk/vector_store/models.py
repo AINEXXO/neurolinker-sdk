@@ -6,11 +6,26 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 # Abstract dtypes accepted by the backend collection schema. The concrete
 # provider (Milvus/Qdrant/Pinecone) translates these to native types.
+# Scalar dtypes: ``date`` is an ISO ``YYYY-MM-DD`` string, ``array`` a list of
+# text, ``number_array`` a list of numbers.
+ScalarDType = Literal[
+    "text",
+    "int",
+    "float",
+    "bool",
+    "date",
+    "array",
+    "number_array",
+    "json",
+]
 DType = Literal[
     "text",
     "int",
     "float",
     "bool",
+    "date",
+    "array",
+    "number_array",
     "json",
     "dense_vector",
     "sparse_vector",
@@ -26,6 +41,11 @@ class FieldDef(BaseModel):
     native types. Use ``options`` for provider-specific per-field
     settings (e.g. Milvus's ``max_length`` or ``enable_analyzer``);
     see the README for the keys each provider accepts.
+
+    ``nullable`` lets records leave a scalar field empty (for example a
+    document metadata value the document does not have). Only non-primary
+    scalar fields can be nullable. Milvus enforces it; schemaless providers
+    ignore it.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -35,6 +55,7 @@ class FieldDef(BaseModel):
     dim: Optional[int] = Field(default=None, ge=1)
     distance: Optional[Distance] = None
     is_primary: bool = False
+    nullable: bool = False
     options: Dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("name")
@@ -56,6 +77,10 @@ class FieldDef(BaseModel):
             )
         if self.dtype == "dense_vector" and self.distance is None:
             self.distance = "cosine"
+        if self.nullable and (self.dtype in ("dense_vector", "sparse_vector") or self.is_primary):
+            raise ValueError(
+                f"Field '{self.name}': only non-primary scalar fields can be nullable"
+            )
         return self
 
 
@@ -124,12 +149,19 @@ class FieldMapping(BaseModel):
     * ``<vector_name>``→ free name chosen in the Embedding request
       (e.g. ``text_dense_bge``). This is the explicit coupling point with
       Embedding.
+
+    ``dtype`` (optional) is the scalar dtype of the target field. When set,
+    the backend converts every value to it the same way for every provider
+    (dates to ``YYYY-MM-DD``, arrays to a list of text, ...); a value that
+    cannot be converted is stored as an empty field. Omit it to load values
+    as they are.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     name: str
     source: str
+    dtype: Optional[ScalarDType] = None
 
     @field_validator("name", "source")
     @classmethod

@@ -4,6 +4,7 @@ from .models import (
     DType,
     FieldDef,
     FieldMapping,
+    ScalarDType,
     VectorDBConfig,
 )
 
@@ -13,5 +14,6 @@ __all__ = [
     "VectorDBConfig",
     "FieldMapping",
     "DType",
+    "ScalarDType",
     "Distance",
 ]
