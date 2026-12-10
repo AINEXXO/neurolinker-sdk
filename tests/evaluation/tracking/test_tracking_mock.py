@@ -247,3 +247,56 @@ async def test_retrievals_and_set_scope_async() -> None:
             assert captured["url"].endswith(f"/retrievals/{SPAN_ID}")
             await client.evaluation.tracking.tracks.set_scope(TRACK_UID, scope="retrievals_only")
             assert json.loads(captured["body"]) == {"scope": "retrievals_only"}
+
+
+# ---------------------------------------------------------------------------
+# tracks.update — PATCH /v1/eval/tracks/{track_uid} with active and/or scope
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"active": False, "scope": "retrievals_only"},
+        {"active": True},
+        {"scope": "queries_and_retrievals"},
+    ],
+)
+def test_update_track_sync_sends_only_given_fields(fields: dict) -> None:
+    captured, transport = _capturing_client({"track_uid": TRACK_UID, **fields})
+    with httpx.Client(transport=transport) as http_client:
+        with NeuroLinker(token="nl_dummy", http_client=http_client, timeout_s=1.0) as client:
+            resp = client.evaluation.tracking.tracks.update(TRACK_UID, **fields)
+    assert captured["method"] == "PATCH"
+    assert captured["url"].endswith(f"/v1/eval/tracks/{TRACK_UID}")
+    assert json.loads(captured["body"]) == fields
+    assert resp["track_uid"] == TRACK_UID
+
+
+@pytest.mark.asyncio
+async def test_update_track_async_sends_both_fields() -> None:
+    captured, transport = _capturing_client({"track_uid": TRACK_UID, "active": False})
+    async with httpx.AsyncClient(transport=transport) as http_client:
+        async with AsyncNeuroLinker(
+            token="nl_dummy", http_client=http_client, timeout_s=1.0
+        ) as client:
+            await client.evaluation.tracking.tracks.update(
+                TRACK_UID, active=False, scope="retrievals_only"
+            )
+    assert captured["method"] == "PATCH"
+    assert json.loads(captured["body"]) == {"active": False, "scope": "retrievals_only"}
+
+
+def test_update_track_requires_a_field_and_a_uid() -> None:
+    with NeuroLinker(token="nl_dummy", timeout_s=1.0) as client:
+        with pytest.raises(NeuroLinkerConfigError, match="at least one"):
+            client.evaluation.tracking.tracks.update(TRACK_UID)
+        with pytest.raises(NeuroLinkerConfigError):
+            client.evaluation.tracking.tracks.update("", active=True)
+
+
+@pytest.mark.asyncio
+async def test_update_track_async_requires_a_field() -> None:
+    async with AsyncNeuroLinker(token="nl_dummy", timeout_s=1.0) as client:
+        with pytest.raises(NeuroLinkerConfigError, match="at least one"):
+            await client.evaluation.tracking.tracks.update(TRACK_UID)

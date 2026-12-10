@@ -816,8 +816,8 @@ def query_search(filter_expression: str, collection: str = "manuals"): ...
 
 **Read the dashboard.**
 
-- `client.evaluation.tracking.tracks.create(name=..., scope=...)` / `.list()` / `.set_active(track_uid, active=...)` / `.set_scope(track_uid, scope=...)`
-Manage tracks. A disabled track stops accepting traces; its history stays readable.
+- `client.evaluation.tracking.tracks.create(name=..., scope=...)` / `.list()` / `.update(track_uid, active=None, scope=None)` / `.set_active(track_uid, active=...)` / `.set_scope(track_uid, scope=...)`
+Manage tracks. A disabled track stops accepting traces; its history stays readable. `update` changes `active` and/or `scope` in one call (give at least one; the other is left as is); `set_active` and `set_scope` change one each.
 
 - `client.evaluation.tracking.queries(track_uid, limit=100)`
 The per-query rows a track has accumulated (input/output, metrics, latency), most recent first.
