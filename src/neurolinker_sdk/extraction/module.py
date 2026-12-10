@@ -72,6 +72,7 @@ class ExtractionModule:
         alias: Optional[str] = None,
         description: Optional[str] = None,
         enrichment_mode: Optional[EnrichmentMode] = None,
+        table_reread: Optional[bool] = None,
     ) -> Dict[str, Any]:
         return self._extract.extract(
             documents=documents,
@@ -79,6 +80,7 @@ class ExtractionModule:
             alias=alias,
             description=description,
             enrichment_mode=enrichment_mode,
+            table_reread=table_reread,
         )
 
     def extract_fields(
@@ -211,6 +213,7 @@ class AsyncExtractionModule:
         alias: Optional[str] = None,
         description: Optional[str] = None,
         enrichment_mode: Optional[EnrichmentMode] = None,
+        table_reread: Optional[bool] = None,
     ) -> Dict[str, Any]:
         return await self._extract.extract(
             documents=documents,
@@ -218,6 +221,7 @@ class AsyncExtractionModule:
             alias=alias,
             description=description,
             enrichment_mode=enrichment_mode,
+            table_reread=table_reread,
         )
 
     async def extract_fields(

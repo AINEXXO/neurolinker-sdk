@@ -32,6 +32,13 @@ def _normalize_enrichment_mode(enrichment_mode: EnrichmentMode | str | None) -> 
         ) from exc
 
 
+def _validate_table_reread(table_reread: Optional[bool]) -> None:
+    if table_reread is not None and not isinstance(table_reread, bool):
+        raise NeuroLinkerConfigError(
+            f"table_reread must be a bool or None, got {table_reread!r}."
+        )
+
+
 def _validate_submit_modes(
     *, has_docs: bool, has_urls: bool, method_label: str
 ) -> None:
@@ -69,6 +76,7 @@ class ExtractResource:
         alias: Optional[str] = None,
         description: Optional[str] = None,
         enrichment_mode: EnrichmentMode | str | None = None,
+        table_reread: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """
         POST /v1/extract
@@ -83,6 +91,11 @@ class ExtractResource:
         extracted_text and legend with surrounding-page context. Omit (``None``) to let
         the backend pick its default.
 
+        ``table_reread`` re-reads every page that has a table or a chart with a large
+        vision model and keeps its reading of those tables and chart data: more
+        accurate, slower, and costs more credits. ``False`` keeps the layout model's
+        reading. Omit (``None``) to use the backend default (``True``).
+
         This method enforces the contract by:
           - Rejecting mixed usage (documents + urls)
           - Building the form JSON consistently across both modes
@@ -91,6 +104,7 @@ class ExtractResource:
         has_urls = bool(urls)
         _validate_submit_modes(has_docs=has_docs, has_urls=has_urls, method_label="extract")
         enrichment_mode_value = _normalize_enrichment_mode(enrichment_mode)
+        _validate_table_reread(table_reread)
 
         url = _build_url(self._base_url, "/v1/extract")
         headers = _json_headers(self._token)
@@ -100,6 +114,7 @@ class ExtractResource:
             alias=alias,
             description=description,
             enrichment_mode=enrichment_mode_value,
+            table_reread=table_reread,
         )
         data = {"form": form_json}
 
@@ -224,17 +239,20 @@ class AsyncExtractResource:
         alias: Optional[str] = None,
         description: Optional[str] = None,
         enrichment_mode: EnrichmentMode | str | None = None,
+        table_reread: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """
         Async version of ExtractResource.extract().
         Enforces the same request contract described in the sync method.
         ``enrichment_mode`` selects ``"base"`` (description only) or ``"turbo"``
         (description + extracted_text + legend with neighbouring-page context).
+        ``table_reread`` toggles the table and chart re-read (backend default ``True``).
         """
         has_docs = bool(documents)
         has_urls = bool(urls)
         _validate_submit_modes(has_docs=has_docs, has_urls=has_urls, method_label="extract")
         enrichment_mode_value = _normalize_enrichment_mode(enrichment_mode)
+        _validate_table_reread(table_reread)
 
         url = _build_url(self._base_url, "/v1/extract")
         headers = _json_headers(self._token)
@@ -244,6 +262,7 @@ class AsyncExtractResource:
             alias=alias,
             description=description,
             enrichment_mode=enrichment_mode_value,
+            table_reread=table_reread,
         )
         data = {"form": form_json}
 
