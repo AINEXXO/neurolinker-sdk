@@ -314,10 +314,10 @@ Chunking jobs over a bucket.
 Submit a chunking job. Pass an instance of one of the five chunking configs (`RecursiveConfig`, `FixedSizeConfig`, `SentenceConfig`, `MarkdownHeaderConfig`, `ByTitleConfig`) described below.
 
 - `client.chunking.jobs.get(bucket_uid, job_uid)`
-Retrieve the current state of a chunking job.
+Retrieve the current state of a chunking job: `status` (`pending`, `processing`, `completed`, `failed`), `summary`, `error`, and `failed_files`, the list of markdown files that could not be read or split (`[{"file_name", "source_path", "error"}]`).
 
 - `client.chunking.jobs.wait(bucket_uid, job_uid, timeout_s=None, poll_interval_s=None, poll_max_interval_s=None)`
-Poll until terminal status, with the same overrides as `wait_for_request`.
+Poll until terminal status (`completed` or `failed`), with the same overrides as `wait_for_request`. A `completed` job can still list some files in `failed_files`: the other files were chunked. A job ends `failed` when no file could be chunked (every file is in `failed_files`) or when `error` explains why, e.g. a bucket with no extracted markdown.
 
 - `client.chunking.analyze(bucket_uid)`
 Run statistical analysis on a bucket **after a chunking job has completed** — returns chunk-size distribution and a base64-encoded plot built from the existing output. Useful for inspecting the result of a chunking pass and deciding whether to re-run with adjusted parameters.

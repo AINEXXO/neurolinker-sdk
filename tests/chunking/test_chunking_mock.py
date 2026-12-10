@@ -227,6 +227,36 @@ def test_wait_for_job_sync_polls_until_terminal() -> None:
     assert final["status"] == "completed"
 
 
+def test_wait_for_job_returns_failed_files_on_completed() -> None:
+    failed_files = [
+        {
+            "file_name": "broken.md",
+            "source_path": "user/req/doc/broken.md",
+            "error": "could not decode file",
+        }
+    ]
+    statuses = iter([
+        {"job_uid": JOB_UID, "status": "processing", "failed_files": []},
+        {"job_uid": JOB_UID, "status": "completed", "failed_files": failed_files},
+    ])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=next(statuses), request=request)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http_client:
+        with NeuroLinker(
+            token="nl_dummy",
+            http_client=http_client,
+            timeout_s=5.0,
+            poll_interval_s=0.0,
+            poll_max_interval_s=0.0,
+        ) as client:
+            final = client.chunking.jobs.wait(BUCKET_UID, JOB_UID)
+
+    assert final["status"] == "completed"
+    assert final["failed_files"] == failed_files
+
+
 def test_wait_for_job_sync_tolerates_404_transient() -> None:
     calls = {"n": 0}
 
