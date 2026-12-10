@@ -32,6 +32,13 @@ def _normalize_enrichment_mode(enrichment_mode: EnrichmentMode | str | None) -> 
         ) from exc
 
 
+def _validate_table_reread(table_reread: Optional[bool]) -> None:
+    if table_reread is not None and not isinstance(table_reread, bool):
+        raise NeuroLinkerConfigError(
+            f"table_reread must be a bool or None, got {table_reread!r}."
+        )
+
+
 def _validate_submit_modes(
     *, has_docs: bool, has_urls: bool, method_label: str
 ) -> None:
@@ -55,6 +62,33 @@ def _validate_json_schema(json_schema: Any) -> None:
         raise NeuroLinkerConfigError("json_schema cannot be empty.")
 
 
+def _markdown_targets_payload(
+    document_ids: Optional[List[str]], bucket_uid: Optional[str]
+) -> Dict[str, Any]:
+    """Return the target part of an extract-fields-from-markdown body.
+
+    Exactly one of ``document_ids`` (non-empty list) and ``bucket_uid``
+    (non-empty string) must be given, as the backend requires.
+    """
+    if document_ids is not None and bucket_uid is not None:
+        raise NeuroLinkerConfigError(
+            "Invalid extract_fields_from_markdown call: provide either 'document_ids' "
+            "or 'bucket_uid', not both."
+        )
+    if document_ids is None and bucket_uid is None:
+        raise NeuroLinkerConfigError(
+            "Invalid extract_fields_from_markdown call: you must provide either "
+            "'document_ids' or 'bucket_uid'."
+        )
+    if document_ids is not None:
+        if not isinstance(document_ids, list) or not document_ids:
+            raise NeuroLinkerConfigError("document_ids must be a non-empty list.")
+        return {"document_ids": document_ids}
+    if not isinstance(bucket_uid, str) or not bucket_uid:
+        raise NeuroLinkerConfigError("bucket_uid must be a non-empty string.")
+    return {"bucket_uid": bucket_uid}
+
+
 class ExtractResource:
     def __init__(self, base_url: str, token: str, client: httpx.Client):
         self._base_url = base_url
@@ -69,6 +103,7 @@ class ExtractResource:
         alias: Optional[str] = None,
         description: Optional[str] = None,
         enrichment_mode: EnrichmentMode | str | None = None,
+        table_reread: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """
         POST /v1/extract
@@ -83,6 +118,11 @@ class ExtractResource:
         extracted_text and legend with surrounding-page context. Omit (``None``) to let
         the backend pick its default.
 
+        ``table_reread`` re-reads every page that has a table or a chart with a large
+        vision model and keeps its reading of those tables and chart data: more
+        accurate and slower. ``False`` keeps the layout model's
+        reading. Omit (``None``) to use the backend default (``True``).
+
         This method enforces the contract by:
           - Rejecting mixed usage (documents + urls)
           - Building the form JSON consistently across both modes
@@ -91,6 +131,7 @@ class ExtractResource:
         has_urls = bool(urls)
         _validate_submit_modes(has_docs=has_docs, has_urls=has_urls, method_label="extract")
         enrichment_mode_value = _normalize_enrichment_mode(enrichment_mode)
+        _validate_table_reread(table_reread)
 
         url = _build_url(self._base_url, "/v1/extract")
         headers = _json_headers(self._token)
@@ -100,6 +141,7 @@ class ExtractResource:
             alias=alias,
             description=description,
             enrichment_mode=enrichment_mode_value,
+            table_reread=table_reread,
         )
         data = {"form": form_json}
 
@@ -157,7 +199,8 @@ class ExtractResource:
         self,
         *,
         json_schema: Dict[str, Any],
-        document_ids: List[str],
+        document_ids: Optional[List[str]] = None,
+        bucket_uid: Optional[str] = None,
         alias: Optional[str] = None,
         description: Optional[str] = None,
     ) -> Dict[str, Any]:
@@ -165,8 +208,14 @@ class ExtractResource:
         POST /v1/extract-fields-from-markdown
 
         Extracts scalar fields from the markdown of already full-extracted
-        documents (no upload). ``document_ids`` are the ``document_uid`` values of
-        completed full-extraction documents. The response carries a
+        documents (no upload). Name the documents with exactly one of:
+
+        - ``document_ids``: the ``document_uid`` values of completed
+          full-extraction documents;
+        - ``bucket_uid``: every document of a bucket (a source without
+          ``doc_uids`` contributes every full-extraction document of its request).
+
+        The response carries a
         ``document_map`` mapping each source ``document_uid`` to a new one — use
         the new ids for polling (``status.request`` / ``wait_for_request``) and
         retrieval (``documents.scalars``). See
@@ -174,12 +223,11 @@ class ExtractResource:
         rejected at submit (not a completed full extraction, not owned, …) are
         listed in the response's ``skipped``.
         """
-        if not document_ids:
-            raise NeuroLinkerConfigError("document_ids must be a non-empty list.")
+        targets = _markdown_targets_payload(document_ids, bucket_uid)
         _validate_json_schema(json_schema)
 
         url = _build_url(self._base_url, "/v1/extract-fields-from-markdown")
-        payload: Dict[str, Any] = {"document_ids": document_ids, "json_schema": json_schema}
+        payload: Dict[str, Any] = {**targets, "json_schema": json_schema}
         if alias:
             payload["alias"] = alias
         if description:
@@ -224,17 +272,20 @@ class AsyncExtractResource:
         alias: Optional[str] = None,
         description: Optional[str] = None,
         enrichment_mode: EnrichmentMode | str | None = None,
+        table_reread: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """
         Async version of ExtractResource.extract().
         Enforces the same request contract described in the sync method.
         ``enrichment_mode`` selects ``"base"`` (description only) or ``"turbo"``
         (description + extracted_text + legend with neighbouring-page context).
+        ``table_reread`` toggles the table and chart re-read (backend default ``True``).
         """
         has_docs = bool(documents)
         has_urls = bool(urls)
         _validate_submit_modes(has_docs=has_docs, has_urls=has_urls, method_label="extract")
         enrichment_mode_value = _normalize_enrichment_mode(enrichment_mode)
+        _validate_table_reread(table_reread)
 
         url = _build_url(self._base_url, "/v1/extract")
         headers = _json_headers(self._token)
@@ -244,6 +295,7 @@ class AsyncExtractResource:
             alias=alias,
             description=description,
             enrichment_mode=enrichment_mode_value,
+            table_reread=table_reread,
         )
         data = {"form": form_json}
 
@@ -294,17 +346,17 @@ class AsyncExtractResource:
         self,
         *,
         json_schema: Dict[str, Any],
-        document_ids: List[str],
+        document_ids: Optional[List[str]] = None,
+        bucket_uid: Optional[str] = None,
         alias: Optional[str] = None,
         description: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Async version of :meth:`ExtractResource.extract_fields_from_markdown`."""
-        if not document_ids:
-            raise NeuroLinkerConfigError("document_ids must be a non-empty list.")
+        targets = _markdown_targets_payload(document_ids, bucket_uid)
         _validate_json_schema(json_schema)
 
         url = _build_url(self._base_url, "/v1/extract-fields-from-markdown")
-        payload: Dict[str, Any] = {"document_ids": document_ids, "json_schema": json_schema}
+        payload: Dict[str, Any] = {**targets, "json_schema": json_schema}
         if alias:
             payload["alias"] = alias
         if description:

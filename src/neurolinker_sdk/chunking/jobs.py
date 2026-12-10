@@ -59,7 +59,15 @@ class JobsResource:
         return resp.json()
 
     def get(self, bucket_uid: str, job_uid: str) -> Dict[str, Any]:
-        """GET /v1/chunk/jobs/{bucket_uid}/{job_uid}"""
+        """GET /v1/chunk/jobs/{bucket_uid}/{job_uid}
+
+        Returns the job state: ``status`` (``pending`` | ``processing`` |
+        ``completed`` | ``failed``), ``summary``, ``error`` and ``failed_files``
+        (``[{"file_name", "source_path", "error"}]``, the markdown files that
+        could not be read or split). On ``completed`` the other files were
+        chunked; on ``failed`` every file is listed or ``error`` explains why
+        (e.g. a bucket with no markdown).
+        """
         if not bucket_uid:
             raise NeuroLinkerConfigError("bucket_uid must be a non-empty string.")
         if not job_uid:
@@ -81,7 +89,10 @@ class JobsResource:
         poll_interval_s: Optional[float] = None,
         poll_max_interval_s: Optional[float] = None,
     ) -> Dict[str, Any]:
-        """Poll ``/v1/chunk/jobs/{bucket_uid}/{job_uid}`` until a terminal state or timeout."""
+        """Poll ``/v1/chunk/jobs/{bucket_uid}/{job_uid}`` until a terminal state or timeout.
+
+        A ``completed`` job can still list files in ``failed_files``; check it.
+        """
         return wait_for_terminal_status(
             fetch_status=lambda: self.get(bucket_uid, job_uid),
             extract_status=lambda r: r.get("status"),
@@ -141,7 +152,15 @@ class AsyncJobsResource:
         return resp.json()
 
     async def get(self, bucket_uid: str, job_uid: str) -> Dict[str, Any]:
-        """GET /v1/chunk/jobs/{bucket_uid}/{job_uid}"""
+        """GET /v1/chunk/jobs/{bucket_uid}/{job_uid}
+
+        Returns the job state: ``status`` (``pending`` | ``processing`` |
+        ``completed`` | ``failed``), ``summary``, ``error`` and ``failed_files``
+        (``[{"file_name", "source_path", "error"}]``, the markdown files that
+        could not be read or split). On ``completed`` the other files were
+        chunked; on ``failed`` every file is listed or ``error`` explains why
+        (e.g. a bucket with no markdown).
+        """
         if not bucket_uid:
             raise NeuroLinkerConfigError("bucket_uid must be a non-empty string.")
         if not job_uid:

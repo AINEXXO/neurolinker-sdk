@@ -145,7 +145,7 @@ The SDK groups the API into six modules reachable as attributes on the client:
 | Module | Purpose |
 |---|---|
 | `extraction` | PDF extraction — full and field-based |
-| `management` | Bucket CRUD |
+| `management` | Bucket CRUD and saved third-party keys |
 | `chunking` | Chunking jobs |
 | `embedding` | Embedding jobs |
 | `vector_store` | Vector-store collections and load jobs |
@@ -163,8 +163,8 @@ PDF processing — full extraction or schema-based field extraction. The two pip
 
 Both reserve credits at submit time on a per-page basis (see the platform documentation for pricing).
 
-- `client.extraction.extract(documents=None, urls=None, alias=None, description=None, enrichment_mode=None)`
-Submit a full-extraction job. Provide **either** `documents=[("file.pdf", b"...")]` (local PDF) **or** `urls=["https://..."]` (PDF URLs). The two are mutually exclusive — exactly one is required. Optional `enrichment_mode` is `"base"` (Picture/Table get description only) or `"turbo"` (description + `extracted_text` + `legend` with neighbouring-page context). Omit to use the backend default.
+- `client.extraction.extract(documents=None, urls=None, alias=None, description=None, enrichment_mode=None, table_reread=None)`
+Submit a full-extraction job. Provide **either** `documents=[("file.pdf", b"...")]` (local PDF) **or** `urls=["https://..."]` (PDF URLs). The two are mutually exclusive - exactly one is required. Optional `enrichment_mode` is `"base"` (Picture/Table get description only) or `"turbo"` (description + `extracted_text` + `legend` with neighbouring-page context). Omit to use the backend default. Optional `table_reread` (bool) re-reads every page that has a table or a chart with a large vision model and keeps its reading of those tables and chart data: more accurate and slower (one extra model call per such page). `False` keeps the layout model's reading; omit it to use the backend default (`True`).
 
 - `client.extraction.extract_fields(json_schema, documents=None, urls=None, alias=None, description=None)`
 Submit a field-extraction job. `json_schema` is required and must follow JSON Schema Draft 7 (supported subset). Provide **either** `documents=[("file.pdf", b"...")]` (local PDFs) **or** `urls=["https://..."]` (PDF URLs). Same XOR rule as `extract`. Example:
@@ -197,19 +197,26 @@ client.extraction.extract_fields(
 
 After completion, retrieve the extracted fields via `client.extraction.documents.fields(document_ids)`.
 
-- `client.extraction.extract_fields_from_markdown(json_schema, document_ids, alias=None, description=None)`
-Extract scalar fields from the markdown of **already full-extracted** documents — no re-upload. `document_ids` are the `document_uid` values of completed full-extraction documents; `json_schema` follows the same supported subset as `extract_fields`. The response carries a `document_map` mapping each source `document_uid` to a new one — poll the batch with `wait_for_request(request_uid)` and retrieve the values via `documents.scalars(new_ids)`. Use `extract_markdown_document_ids(submit_response)` to pull the new ids. Example:
+- `client.extraction.extract_fields_from_markdown(json_schema, document_ids=None, bucket_uid=None, alias=None, description=None)`
+Extract scalar fields from the markdown of **already full-extracted** documents - no re-upload. Name the documents with **exactly one** of `document_ids` (the `document_uid` values of completed full-extraction documents) or `bucket_uid` (every document of the bucket: a source without `doc_uids` contributes every full-extraction document of its request). `json_schema` follows the same supported subset as `extract_fields`. The response carries a `document_map` mapping each source `document_uid` to a new one - poll the batch with `wait_for_request(request_uid)` and retrieve the values via `documents.scalars(new_ids)`. Use `extract_markdown_document_ids(submit_response)` to pull the new ids. Example:
 
 ```python
+schema = {
+    "type": "object",
+    "properties": {"invoice_number": {"type": "string"}, "total_amount": {"type": "number"}},
+    "required": ["invoice_number"],
+}
+
 client.extraction.extract_fields_from_markdown(
-    json_schema={
-        "type": "object",
-        "properties": {"invoice_number": {"type": "string"}, "total_amount": {"type": "number"}},
-        "required": ["invoice_number"],
-    },
+    json_schema=schema,
     document_ids=["<completed-full-extraction-document_uid>"],
 )
+
+# Or every document of a bucket:
+client.extraction.extract_fields_from_markdown(json_schema=schema, bucket_uid="<bucket_uid>")
 ```
+
+Documents that cannot be used (not a completed full extraction, not yours, ...) are listed in the response's `skipped`; if none is left the call fails with `400`, and an unknown bucket fails with `404`.
 
 - `client.extraction.generate_schema(description)`
 Generate a JSON Schema from a natural-language description — the returned schema is ready to be passed to `extract_fields`. Example: `description="Extract invoice number, issue date, and total amount from an invoice"`.
@@ -224,7 +231,7 @@ Check the status of an extraction request by request UID.
 Check the status of a single document by document UID.
 
 - `client.extraction.wait_for_request(request_uid, timeout_s=None, poll_interval_s=None, poll_max_interval_s=None)`
-Polling helper that waits for terminal status (`completed`, `failed`, `pending`), handling transient `404` during early processing. Per-call overrides for timeout / poll cadence.
+Polling helper that waits for a terminal status, handling transient `404` during early processing. Terminal statuses are `completed` (every document completed), `failed` (every document failed) and `partial` (some completed, the others failed); while documents are still running the status is `processing`. On `partial`, check each `documents[].status` in the returned payload. Per-call overrides for timeout / poll cadence.
 
 - `client.extraction.documents.markdown(document_ids, content_types=None)`
 Retrieve markdown payloads for the given document IDs. `content_types` accepts `ContentType` enum values or strings.
@@ -270,7 +277,7 @@ Some retrieval methods accept an optional filter to keep only specific kinds of 
 CRUD for **buckets**, the persistent containers that hold extracted documents for chunking, embedding, and vector-store jobs. Those modules always read from a `bucket_uid`, never from raw extraction request UIDs — create a bucket once, attach extraction outputs to it with `buckets.add_sources`, and reuse it across runs.
 
 - `client.management.buckets.create(name="my-bucket")`
-Create a new bucket.
+Create a new bucket. `name` is 1 to 200 characters and not only whitespace (checked before the call).
 
 - `client.management.buckets.list()`
 List all buckets owned by the API key.
@@ -282,7 +289,21 @@ Retrieve a single bucket.
 Delete a bucket.
 
 - `client.management.buckets.add_sources(bucket_uid, sources=[{"request_uid": "...", "doc_uids": [...]}, ...])`
-Attach extraction request UIDs (and optionally specific document UIDs) to a bucket. After this call the bucket is a valid input for chunking / embedding / vector-store jobs. Returns `None`.
+Attach extraction request UIDs (and optionally specific document UIDs) to a bucket. Every `request_uid` and `doc_uids` entry must be a UUID (checked before the call). A source without `doc_uids` means every document of the request. After this call the bucket is a valid input for chunking / embedding / vector-store jobs. Returns `None`.
+
+- `client.management.buckets.rename(bucket_uid, name="new name")`
+Rename a bucket. Same name rule as `create`. Returns `{"bucket_uid", "name"}` with the new name.
+
+- `client.management.buckets.remove_document(bucket_uid, request_uid="...", doc_uid="...")`
+Remove one document from a bucket; the extraction itself is kept. A source attached without `doc_uids` becomes the explicit list of its documents minus `doc_uid`, and a source left with no document is dropped. Removing a document the bucket does not hold changes nothing. Returns `None`. If the source holds every document of an extraction that has not registered all its documents yet, the call raises `NeuroLinkerAPIError` with `status_code == 409`: retry once the extraction has finished.
+
+**Saved third-party keys.** An `api_key` you pass on the `VectorDBConfig` of a `vector_store.jobs.create` call or on an external `EmbeddingVector` is kept for your account (one per vector DB service, e.g. `pinecone`; one per embedding `field_name`, e.g. `embedding-text_dense`) until you delete it. The values are never returned.
+
+- `client.management.external_keys.list()`
+List the saved keys: `{"keys": [{"name", "kind", "service", "vector_field", "created_at", "updated_at"}, ...]}`. `kind` is `"vector_db"` or `"embedding"`; `vector_field` is set for embedding keys.
+
+- `client.management.external_keys.delete(name)`
+Delete a saved key (and every version of it) by the `name` from `list()`, e.g. `"pinecone"` or `"embedding-text_dense"`. Names are letters, digits, `_` and `-`; anything else is rejected before the call. Idempotent: deleting a key that is already gone also succeeds. A run still waiting to use the key fails. Returns `None`.
 
 
 ## Chunking
@@ -293,10 +314,10 @@ Chunking jobs over a bucket.
 Submit a chunking job. Pass an instance of one of the five chunking configs (`RecursiveConfig`, `FixedSizeConfig`, `SentenceConfig`, `MarkdownHeaderConfig`, `ByTitleConfig`) described below.
 
 - `client.chunking.jobs.get(bucket_uid, job_uid)`
-Retrieve the current state of a chunking job.
+Retrieve the current state of a chunking job: `status` (`pending`, `processing`, `completed`, `failed`), `summary`, `error`, and `failed_files`, the list of markdown files that could not be read or split (`[{"file_name", "source_path", "error"}]`).
 
 - `client.chunking.jobs.wait(bucket_uid, job_uid, timeout_s=None, poll_interval_s=None, poll_max_interval_s=None)`
-Poll until terminal status, with the same overrides as `wait_for_request`.
+Poll until terminal status (`completed` or `failed`), with the same overrides as `wait_for_request`. A `completed` job can still list some files in `failed_files`: the other files were chunked. A job ends `failed` when no file could be chunked (every file is in `failed_files`) or when `error` explains why, e.g. a bucket with no extracted markdown.
 
 - `client.chunking.analyze(bucket_uid)`
 Run statistical analysis on a bucket **after a chunking job has completed** — returns chunk-size distribution and a base64-encoded plot built from the existing output. Useful for inspecting the result of a chunking pass and deciding whether to re-run with adjusted parameters.
@@ -372,7 +393,7 @@ The available internal models and the vector types each one supports are listed 
 
 ### Available fields per modality
 
-`inputs` is the list of chunk fields concatenated before being passed to the embedding model. Each field is only valid on the content types marked below — using a field on the wrong content type is rejected at submit time.
+`inputs` is the list of chunk fields concatenated before being passed to the embedding model; it needs at least one field. Each field is only valid on the content types marked below - using a field on the wrong content type is rejected at submit time.
 
 | Field | Text | Image | Table | Description |
 |---|:---:|:---:|:---:|---|
@@ -457,10 +478,12 @@ client.embedding.jobs.create(
 ```
 
 Conventions worth knowing:
-- `field_name` cannot start with `item_` or `chunk_` — those prefixes are reserved for internal fields. This is the name you reference later as `source` in a `FieldMapping` when loading into a vector store, so keep it stable across runs of the same project.
+- `field_name` cannot start with `item_`, `chunk_` or `meta_` (those prefixes are reserved for internal fields) and must be unique across the whole request, since each one becomes its own output column. This is the name you reference later as `source` in a `FieldMapping` when loading into a vector store, so keep it stable across runs of the same project.
 - `Content.vectors` is the inner list of vectors to compute for that content block.
 - Internal Ainexxo models use `model_name="ainexxo-..."` and omit `api_key`.
 - External LiteLLM models use the LiteLLM `model_name` as-is and carry their own `api_key` directly on each `EmbeddingVector`. See the [LiteLLM supported embedding models](https://docs.litellm.ai/docs/embedding/supported_embedding) for valid model names.
+- `batch_size` (optional, positive integer) sets how many texts go into one provider call. Omit it to use the backend default (96), which fits the per-request input limits of most providers; lower it if a provider rejects large batches.
+- Any other key on an `EmbeddingVector` is sent as is and passed to the provider as a model parameter, e.g. `EmbeddingVector(..., model_name="openai/text-embedding-3-small", api_key="sk-...", dimensions=512)`. Check the provider's LiteLLM page for the parameters it accepts.
 
 ## Vector Store
 
@@ -561,14 +584,18 @@ load_job = client.vector_store.jobs.create(
 client.vector_store.jobs.wait("<your-bucket-uid>", load_job["job_uid"])
 ```
 
-Supported `dtype` values: `text`, `int`, `float`, `bool`, `json`, `dense_vector` (requires `dim`), `sparse_vector`. Supported `distance` for `dense_vector`: `cosine` (default), `dot`, `euclidean`. Do not set `distance` on scalar or `sparse_vector` fields. A collection can have at most one field with `is_primary=True`.
+Supported `dtype` values: `text`, `int`, `float`, `bool`, `date` (ISO `YYYY-MM-DD`), `array` (list of text), `number_array` (list of numbers), `json`, `dense_vector` (requires `dim`), `sparse_vector`. Supported `distance` for `dense_vector`: `cosine` (default), `dot`, `euclidean`. Do not set `distance` on scalar or `sparse_vector` fields. A collection can have at most one field with `is_primary=True`.
+
+`FieldDef.nullable` (default `False`) lets records leave a scalar field empty, for example a document metadata value that a document does not have. Only non-primary scalar fields can be nullable; setting it on a vector or on the primary key is rejected. Milvus enforces it; schemaless providers ignore it.
+
+`FieldMapping.dtype` (optional) declares the scalar dtype of the target field: `text`, `int`, `float`, `bool`, `date`, `array`, `number_array` or `json`. When set, the backend converts every value to it the same way for every provider (dates to `YYYY-MM-DD`, a comma-separated string to a list, ...); a value that cannot be converted is stored as an empty field, so pair it with `nullable=True` on the `FieldDef`. Omit it to load values as they are. Example: `FieldMapping(name="issue_date", source="meta_issue_date", dtype="date")`.
 
 Provider-specific settings live in two places:
 
 - **`FieldDef.options`** — per-field knobs (e.g. Milvus `max_length`).
 - **`CollectionSchema.options`** — collection-wide knobs (e.g. Pinecone serverless `cloud` / `region`).
 
-The common schema contract (`name`, `dtype`, `dim`, `distance`, `is_primary`) is portable across providers — reach for `options` only when targeting a specific provider's capability. Unknown keys are rejected.
+The common schema contract (`name`, `dtype`, `dim`, `distance`, `is_primary`, `nullable`) is portable across providers - reach for `options` only when targeting a specific provider's capability. Unknown keys are rejected.
 
 **Field options** (`FieldDef.options`):
 
@@ -789,8 +816,8 @@ def query_search(filter_expression: str, collection: str = "manuals"): ...
 
 **Read the dashboard.**
 
-- `client.evaluation.tracking.tracks.create(name=..., scope=...)` / `.list()` / `.set_active(track_uid, active=...)` / `.set_scope(track_uid, scope=...)`
-Manage tracks. A disabled track stops accepting traces; its history stays readable.
+- `client.evaluation.tracking.tracks.create(name=..., scope=...)` / `.list()` / `.update(track_uid, active=None, scope=None)` / `.set_active(track_uid, active=...)` / `.set_scope(track_uid, scope=...)`
+Manage tracks. A disabled track stops accepting traces; its history stays readable. `update` changes `active` and/or `scope` in one call (give at least one; the other is left as is); `set_active` and `set_scope` change one each.
 
 - `client.evaluation.tracking.queries(track_uid, limit=100)`
 The per-query rows a track has accumulated (input/output, metrics, latency), most recent first.

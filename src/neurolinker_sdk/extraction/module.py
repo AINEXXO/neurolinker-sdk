@@ -23,6 +23,11 @@ from .status import AsyncStatusResource, StatusResource
 from .tasks import AsyncTasksResource, TasksResource
 from .zip import AsyncZipResource, ZipResource
 
+# Overall statuses of ``/v1/request-status`` that end a request: every document
+# completed, every document failed, or a mix of completed and failed
+# (``partial``). The only other value is ``processing``.
+EXTRACTION_TERMINAL_STATES = frozenset({"completed", "failed", "partial"})
+
 
 def _extraction_timeout_suffix(last: Optional[Dict[str, Any]]) -> str:
     """Return ``" Job URL: <url>"`` from a request-status payload, or ``""``."""
@@ -67,6 +72,7 @@ class ExtractionModule:
         alias: Optional[str] = None,
         description: Optional[str] = None,
         enrichment_mode: Optional[EnrichmentMode] = None,
+        table_reread: Optional[bool] = None,
     ) -> Dict[str, Any]:
         return self._extract.extract(
             documents=documents,
@@ -74,6 +80,7 @@ class ExtractionModule:
             alias=alias,
             description=description,
             enrichment_mode=enrichment_mode,
+            table_reread=table_reread,
         )
 
     def extract_fields(
@@ -97,13 +104,15 @@ class ExtractionModule:
         self,
         *,
         json_schema: Dict[str, Any],
-        document_ids: List[str],
+        document_ids: Optional[List[str]] = None,
+        bucket_uid: Optional[str] = None,
         alias: Optional[str] = None,
         description: Optional[str] = None,
     ) -> Dict[str, Any]:
         return self._extract.extract_fields_from_markdown(
             json_schema=json_schema,
             document_ids=document_ids,
+            bucket_uid=bucket_uid,
             alias=alias,
             description=description,
         )
@@ -153,7 +162,12 @@ class ExtractionModule:
         poll_interval_s: Optional[float] = None,
         poll_max_interval_s: Optional[float] = None,
     ) -> Dict[str, Any]:
-        """Poll ``/request-status/{request_uid}`` until a terminal state or timeout."""
+        """Poll ``/request-status/{request_uid}`` until a terminal state or timeout.
+
+        Terminal states are ``completed``, ``failed`` and ``partial`` (some
+        documents completed, the others failed). Check ``status`` and each
+        ``documents[].status`` on the returned payload.
+        """
         return wait_for_terminal_status(
             fetch_status=lambda: self.status.request(request_uid),
             extract_status=extract_status,
@@ -166,6 +180,7 @@ class ExtractionModule:
                 if poll_max_interval_s is None
                 else poll_max_interval_s
             ),
+            terminal_states=EXTRACTION_TERMINAL_STATES,
             identifier=f"request {request_uid}",
             timeout_context=_extraction_timeout_suffix,
         )
@@ -200,6 +215,7 @@ class AsyncExtractionModule:
         alias: Optional[str] = None,
         description: Optional[str] = None,
         enrichment_mode: Optional[EnrichmentMode] = None,
+        table_reread: Optional[bool] = None,
     ) -> Dict[str, Any]:
         return await self._extract.extract(
             documents=documents,
@@ -207,6 +223,7 @@ class AsyncExtractionModule:
             alias=alias,
             description=description,
             enrichment_mode=enrichment_mode,
+            table_reread=table_reread,
         )
 
     async def extract_fields(
@@ -230,13 +247,15 @@ class AsyncExtractionModule:
         self,
         *,
         json_schema: Dict[str, Any],
-        document_ids: List[str],
+        document_ids: Optional[List[str]] = None,
+        bucket_uid: Optional[str] = None,
         alias: Optional[str] = None,
         description: Optional[str] = None,
     ) -> Dict[str, Any]:
         return await self._extract.extract_fields_from_markdown(
             json_schema=json_schema,
             document_ids=document_ids,
+            bucket_uid=bucket_uid,
             alias=alias,
             description=description,
         )
@@ -301,6 +320,7 @@ class AsyncExtractionModule:
                 if poll_max_interval_s is None
                 else poll_max_interval_s
             ),
+            terminal_states=EXTRACTION_TERMINAL_STATES,
             identifier=f"request {request_uid}",
             timeout_context=_extraction_timeout_suffix,
         )

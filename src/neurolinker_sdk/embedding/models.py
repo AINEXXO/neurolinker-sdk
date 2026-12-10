@@ -1,10 +1,17 @@
 from __future__ import annotations
 
-from typing import List, Literal, Self
+from typing import Annotated, List, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictInt,
+    field_validator,
+    model_validator,
+)
 
-_RESERVED_VECTOR_PREFIXES = ("item_", "chunk_")
+_RESERVED_VECTOR_PREFIXES = ("item_", "chunk_", "meta_")
 _ALLOWED_INPUTS_BY_CONTENT_TYPE = {
     "text": {"content", "header_path"},
     "image": {"description", "extracted_text", "image_base64", "legend", "header_path"},
@@ -13,14 +20,23 @@ _ALLOWED_INPUTS_BY_CONTENT_TYPE = {
 
 
 class EmbeddingVector(BaseModel):
-    """A dense or sparse vector to compute for an embedding content block."""
+    """A dense or sparse vector to compute for an embedding content block.
 
-    model_config = ConfigDict(extra="forbid")
+    Extra keys are allowed and sent as they are: the backend passes them to the
+    embedding provider as model parameters (for example ``dimensions`` or
+    ``input_type`` on an external LiteLLM model).
+
+    ``batch_size`` is the number of texts sent per provider call. Omit it to use
+    the backend default (96).
+    """
+
+    model_config = ConfigDict(extra="allow")
 
     vector_type: Literal["dense", "sparse"]
     field_name: str
     model_name: str
     api_key: str | None = None
+    batch_size: Annotated[StrictInt, Field(gt=0)] | None = None
 
     @field_validator("field_name")
     @classmethod
@@ -40,7 +56,7 @@ class Content(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     content_type: Literal["text", "image", "table"]
-    inputs: List[str] = Field(default_factory=list)
+    inputs: List[str] = Field(min_length=1)
     vectors: List[EmbeddingVector] = Field(min_length=1)
 
     @model_validator(mode="after")

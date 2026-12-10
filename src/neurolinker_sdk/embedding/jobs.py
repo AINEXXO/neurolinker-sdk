@@ -178,8 +178,27 @@ class AsyncJobsResource:
 
 
 def _normalize_embeddings(embeddings: Optional[EmbeddingsInput]) -> List[Dict[str, Any]]:
-    return normalize_pydantic_list(
+    normalized = normalize_pydantic_list(
         embeddings,
         Content,
         label="embeddings",
     )
+    _check_unique_field_names(normalized)
+    return normalized
+
+
+def _check_unique_field_names(embeddings: List[Dict[str, Any]]) -> None:
+    """Every vector ``field_name`` must be unique across the whole request: each
+    one becomes its own column in the embeddings output."""
+    seen: set[str] = set()
+    duplicates: set[str] = set()
+    for content in embeddings:
+        for vector in content["vectors"]:
+            name = vector["field_name"]
+            if name in seen:
+                duplicates.add(name)
+            seen.add(name)
+    if duplicates:
+        raise NeuroLinkerConfigError(
+            "Duplicate field_name values are not allowed: " + ", ".join(sorted(duplicates))
+        )

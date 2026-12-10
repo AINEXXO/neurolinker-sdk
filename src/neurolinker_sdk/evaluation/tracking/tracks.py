@@ -34,6 +34,27 @@ def _create_body(name: str, scope: Optional[TrackScope]) -> Dict[str, Any]:
     return body
 
 
+def _update_body(
+    track_uid: str, active: Optional[bool], scope: Optional[TrackScope]
+) -> Dict[str, Any]:
+    """Validate and build the ``PATCH /v1/eval/tracks/{track_uid}`` body.
+
+    Raises:
+        NeuroLinkerConfigError: ``track_uid`` is empty, or neither ``active``
+            nor ``scope`` is given (the backend rejects an empty update).
+    """
+    if not track_uid:
+        raise NeuroLinkerConfigError("track_uid must be a non-empty string.")
+    if active is None and scope is None:
+        raise NeuroLinkerConfigError("give at least one of: active, scope.")
+    body: Dict[str, Any] = {}
+    if active is not None:
+        body["active"] = active
+    if scope is not None:
+        body["scope"] = scope
+    return body
+
+
 class TracksResource:
     """Track CRUD: a track is a long-lived container for continuous evaluation of
     a production RAG."""
@@ -68,6 +89,28 @@ class TracksResource:
         carrying its ``active`` flag."""
         resp = self._client.get(
             _build_url(self._base_url, "/v1/eval/tracks"),
+            headers=_json_headers(self._token),
+        )
+        _raise_for_status(resp)
+        return resp.json()
+
+    def update(
+        self,
+        track_uid: str,
+        *,
+        active: Optional[bool] = None,
+        scope: Optional[TrackScope] = None,
+    ) -> Dict[str, Any]:
+        """PATCH /v1/eval/tracks/{track_uid}: enable/disable a track and/or change
+        its scope in one call. Give at least one of ``active`` and ``scope``;
+        the one left as ``None`` is not changed.
+
+        Returns:
+            The updated track.
+        """
+        resp = self._client.patch(
+            _build_url(self._base_url, f"/v1/eval/tracks/{track_uid}"),
+            json=_update_body(track_uid, active, scope),
             headers=_json_headers(self._token),
         )
         _raise_for_status(resp)
@@ -130,6 +173,21 @@ class AsyncTracksResource:
     async def list(self) -> Dict[str, Any]:
         resp = await self._client.get(
             _build_url(self._base_url, "/v1/eval/tracks"),
+            headers=_json_headers(self._token),
+        )
+        _raise_for_status(resp)
+        return resp.json()
+
+    async def update(
+        self,
+        track_uid: str,
+        *,
+        active: Optional[bool] = None,
+        scope: Optional[TrackScope] = None,
+    ) -> Dict[str, Any]:
+        resp = await self._client.patch(
+            _build_url(self._base_url, f"/v1/eval/tracks/{track_uid}"),
+            json=_update_body(track_uid, active, scope),
             headers=_json_headers(self._token),
         )
         _raise_for_status(resp)

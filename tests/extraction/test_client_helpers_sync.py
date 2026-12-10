@@ -68,3 +68,51 @@ def test_wait_for_request_completion_sync_handles_transient_404() -> None:
         result = client.extraction.wait_for_request("req-1")
 
     assert result["status"] == "completed"
+
+
+def test_wait_for_request_sync_stops_on_partial() -> None:
+    """``partial`` (some documents completed, the others failed) is terminal."""
+    attempts = iter(
+        [
+            {"status": "processing"},
+            {"status": "partial", "completed": 1, "failed": 1},
+            {"status": "completed"},
+        ]
+    )
+    calls: list[str] = []
+
+    with NeuroLinker(
+        token="nl_dummy", timeout_s=1.0, poll_interval_s=0.0, poll_max_interval_s=0.0
+    ) as client:
+
+        def fake_request(request_uid: str):
+            calls.append(request_uid)
+            return next(attempts)
+
+        client.extraction.status.request = fake_request
+
+        result = client.extraction.wait_for_request("req-1")
+
+    assert result["status"] == "partial"
+    assert len(calls) == 2
+
+
+def test_wait_for_request_sync_does_not_stop_on_pending() -> None:
+    """The request status is never ``pending``; it must not end the poll early."""
+    attempts = iter([{"status": "pending"}, {"status": "processing"}, {"status": "failed"}])
+
+    with NeuroLinker(
+        token="nl_dummy", timeout_s=1.0, poll_interval_s=0.0, poll_max_interval_s=0.0
+    ) as client:
+        client.extraction.status.request = lambda _: next(attempts)
+        result = client.extraction.wait_for_request("req-1")
+
+    assert result["status"] == "failed"
+
+
+def test_default_terminal_states_are_completed_and_failed() -> None:
+    from neurolinker_sdk.extraction.module import EXTRACTION_TERMINAL_STATES
+    from neurolinker_sdk.polling import DEFAULT_TERMINAL_STATES
+
+    assert DEFAULT_TERMINAL_STATES == frozenset({"completed", "failed"})
+    assert EXTRACTION_TERMINAL_STATES == frozenset({"completed", "failed", "partial"})

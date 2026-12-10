@@ -202,6 +202,94 @@ def test_jobs_create_accepts_dict_field_mappings() -> None:
     ]
 
 
+def test_jobs_create_sends_field_mapping_dtype() -> None:
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(
+            200,
+            json={"success": True, "job_uid": JOB_UID, "status": "pending",
+                  "bucket_uid": BUCKET_UID},
+            request=request,
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http_client:
+        with NeuroLinker(token="nl_dummy", http_client=http_client, timeout_s=1.0) as client:
+            client.vector_store.jobs.create(
+                bucket_uid=BUCKET_UID,
+                collection_name="c",
+                field_mappings=[
+                    FieldMapping(name="issue_date", source="meta_issue_date", dtype="date"),
+                    {"name": "tags", "source": "meta_tags", "dtype": "array"},
+                    FieldMapping(name="chunk_id", source="item_id"),
+                ],
+                vector_db_config={"uri": "https://x"},
+            )
+
+    assert captured["body"]["field_mappings"] == [
+        {"name": "issue_date", "source": "meta_issue_date", "dtype": "date"},
+        {"name": "tags", "source": "meta_tags", "dtype": "array"},
+        {"name": "chunk_id", "source": "item_id"},
+    ]
+
+
+def test_jobs_create_rejects_vector_dtype_on_field_mapping() -> None:
+    with NeuroLinker(token="nl_dummy", timeout_s=1.0) as client:
+        with pytest.raises(NeuroLinkerConfigError):
+            client.vector_store.jobs.create(
+                bucket_uid=BUCKET_UID,
+                collection_name="c",
+                field_mappings=[{"name": "v", "source": "text_dense", "dtype": "dense_vector"}],
+                vector_db_config={"uri": "https://x"},
+            )
+
+
+def test_collections_create_sends_new_dtypes_and_nullable() -> None:
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(200, json={"success": True}, request=request)
+
+    collection = CollectionSchema(
+        name="docs",
+        fields=[
+            FieldDef(name="item_id", dtype="text", is_primary=True),
+            FieldDef(name="issue_date", dtype="date", nullable=True),
+            FieldDef(name="tags", dtype="array", nullable=True),
+            FieldDef(name="scores", dtype="number_array"),
+        ],
+    )
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http_client:
+        with NeuroLinker(token="nl_dummy", http_client=http_client, timeout_s=1.0) as client:
+            client.vector_store.collections.create(
+                collection=collection, vector_db_config=_vdb_config()
+            )
+
+    fields = {f["name"]: f for f in captured["body"]["collection"]["fields"]}
+    assert fields["issue_date"]["dtype"] == "date"
+    assert fields["issue_date"]["nullable"] is True
+    assert fields["tags"]["dtype"] == "array"
+    assert fields["scores"]["dtype"] == "number_array"
+    assert fields["scores"]["nullable"] is False
+    assert fields["item_id"]["nullable"] is False
+
+
+def test_collections_create_rejects_nullable_vector_dict() -> None:
+    with NeuroLinker(token="nl_dummy", timeout_s=1.0) as client:
+        with pytest.raises(NeuroLinkerConfigError):
+            client.vector_store.collections.create(
+                collection={
+                    "name": "docs",
+                    "fields": [
+                        {"name": "v", "dtype": "dense_vector", "dim": 8, "nullable": True}
+                    ],
+                },
+                vector_db_config=_vdb_config(),
+            )
+
+
 def test_jobs_create_rejects_empty_inputs() -> None:
     with NeuroLinker(token="nl_dummy", timeout_s=1.0) as client:
         with pytest.raises(NeuroLinkerConfigError):

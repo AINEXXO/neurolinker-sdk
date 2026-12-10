@@ -148,3 +148,86 @@ async def test_extract_async_rejects_invalid_enrichment_mode() -> None:
                 urls=["https://example.com/a.pdf"],
                 enrichment_mode="fast",  # type: ignore[arg-type]
             )
+
+
+def _capture_sync_extract(**kwargs: object) -> bytes:
+    captured: dict[str, bytes] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["content"] = request.content
+        return httpx.Response(
+            200, json={"request_uid": "req-t", "status": "PENDING"}, request=request
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http_client:
+        with NeuroLinker(token="nl_dummy", http_client=http_client, timeout_s=1.0) as client:
+            client.extraction.extract(**kwargs)  # type: ignore[arg-type]
+    return captured["content"]
+
+
+def test_extract_omits_table_reread_by_default() -> None:
+    form = _parse_form_blob(_capture_sync_extract(urls=["https://example.com/a.pdf"]))
+    assert "table_reread" not in form
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_extract_urls_mode_passes_table_reread(value: bool) -> None:
+    form = _parse_form_blob(
+        _capture_sync_extract(urls=["https://example.com/a.pdf"], table_reread=value)
+    )
+    assert form["table_reread"] is value
+
+
+def test_extract_documents_mode_passes_table_reread_false() -> None:
+    body = _capture_sync_extract(
+        documents=[("report.pdf", b"%PDF-fake-bytes%")], table_reread=False
+    ).decode("utf-8", errors="replace")
+    assert '"table_reread": false' in body
+
+
+@pytest.mark.asyncio
+async def test_extract_async_passes_table_reread_false() -> None:
+    captured: dict[str, bytes] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["content"] = request.content
+        return httpx.Response(
+            200, json={"request_uid": "req-a", "status": "PENDING"}, request=request
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        async with AsyncNeuroLinker(
+            token="nl_dummy", http_client=http_client, timeout_s=1.0
+        ) as client:
+            await client.extraction.extract(
+                urls=["https://example.com/a.pdf"], table_reread=False
+            )
+
+    form = _parse_form_blob(captured["content"])
+    assert form["table_reread"] is False
+
+
+def test_extract_rejects_non_bool_table_reread() -> None:
+    with NeuroLinker(token="nl_dummy", timeout_s=1.0) as client:
+        with pytest.raises(NeuroLinkerConfigError):
+            client.extraction.extract(
+                urls=["https://example.com/a.pdf"],
+                table_reread="no",  # type: ignore[arg-type]
+            )
+
+
+def test_extract_fields_never_sends_table_reread() -> None:
+    captured: dict[str, bytes] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["content"] = request.content
+        return httpx.Response(200, json={"request_uid": "req-f"}, request=request)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http_client:
+        with NeuroLinker(token="nl_dummy", http_client=http_client, timeout_s=1.0) as client:
+            client.extraction.extract_fields(
+                json_schema={"type": "object", "properties": {"a": {"type": "string"}}},
+                urls=["https://example.com/a.pdf"],
+            )
+
+    assert "table_reread" not in _parse_form_blob(captured["content"])
