@@ -76,7 +76,7 @@ def _encode_form_payload(
     - ``alias``: optional alias for the request
     - ``description``: optional description for the request
     - ``json_schema``: REQUIRED for ``/v1/extract-fields``, omitted for ``/v1/extract``
-    - ``enrichment_mode``: optional Picture/Table enrichment mode (``"base"`` | ``"turbo"``).
+    - ``enrichment_mode``: optional Picture/Table enrichment mode (``"base"``).
       Only relevant for ``/v1/extract``; omitted when ``None`` so the backend uses its default.
     - ``table_reread``: optional table and chart re-read switch. Only relevant for
       ``/v1/extract``; omitted when ``None`` so the backend uses its default (``True``).

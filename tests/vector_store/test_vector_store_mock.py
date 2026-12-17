@@ -38,7 +38,7 @@ def _vdb_config() -> VectorDBConfig:
 def _field_mappings() -> list[FieldMapping]:
     return [
         FieldMapping(name="chunk_id", source="item_id"),
-        FieldMapping(name="content", source="item_content"),
+        FieldMapping(name="content", source="chunk_content"),
         FieldMapping(name="text_dense", source="text_dense_bge"),
         FieldMapping(name="text_sparse", source="text_sparse_splade"),
     ]
@@ -234,15 +234,48 @@ def test_jobs_create_sends_field_mapping_dtype() -> None:
     ]
 
 
-def test_jobs_create_rejects_vector_dtype_on_field_mapping() -> None:
-    with NeuroLinker(token="nl_dummy", timeout_s=1.0) as client:
-        with pytest.raises(NeuroLinkerConfigError):
+def test_jobs_create_sends_vector_dtype_and_provider() -> None:
+    """Backend v2 accepts a vector dtype on a mapping and an explicit provider."""
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(
+            200,
+            json={"success": True, "job_uid": JOB_UID, "status": "pending",
+                  "bucket_uid": BUCKET_UID},
+            request=request,
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http_client:
+        with NeuroLinker(token="nl_dummy", http_client=http_client, timeout_s=1.0) as client:
             client.vector_store.jobs.create(
                 bucket_uid=BUCKET_UID,
                 collection_name="c",
                 field_mappings=[{"name": "v", "source": "text_dense", "dtype": "dense_vector"}],
-                vector_db_config={"uri": "https://x"},
+                vector_db_config={"uri": "https://x", "provider": "milvus"},
             )
+
+    assert captured["body"]["field_mappings"] == [
+        {"name": "v", "source": "text_dense", "dtype": "dense_vector"}
+    ]
+    assert captured["body"]["vector_db_config"]["provider"] == "milvus"
+
+
+@pytest.mark.parametrize("source", ["item_content", "item_token_count"])
+def test_jobs_create_rejects_removed_source_before_the_call(source: str) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:  # pragma: no cover - never reached
+        raise AssertionError("the request must not be sent")
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http_client:
+        with NeuroLinker(token="nl_dummy", http_client=http_client, timeout_s=1.0) as client:
+            with pytest.raises(NeuroLinkerConfigError, match="was removed"):
+                client.vector_store.jobs.create(
+                    bucket_uid=BUCKET_UID,
+                    collection_name="c",
+                    field_mappings=[{"name": "content", "source": source}],
+                    vector_db_config={"uri": "https://x"},
+                )
 
 
 def test_collections_create_sends_new_dtypes_and_nullable() -> None:

@@ -32,6 +32,19 @@ DType = Literal[
 ]
 
 Distance = Literal["cosine", "dot", "euclidean"]
+Provider = Literal["milvus", "qdrant", "pinecone"]
+
+# Record keys that were removed in RAG schema v2, with what to map instead.
+_REMOVED_RECORD_SOURCES = {
+    "item_content": "'item_content' was removed: map 'chunk_content', the text an LLM reads.",
+    "item_token_count": "'item_token_count' was removed: map 'chunk_token_count'.",
+    "embedding_items.content": (
+        "'embedding_items.content' was removed: map 'content', the text an LLM reads."
+    ),
+    "embedding_items.token_count": (
+        "'embedding_items.token_count' was removed: map 'token_count'."
+    ),
+}
 
 
 class FieldDef(BaseModel):
@@ -121,14 +134,16 @@ class CollectionSchema(BaseModel):
 class VectorDBConfig(BaseModel):
     """Vector database connection configuration.
 
-    ``api_key`` is the connection token for the target vector DB (Milvus /
-    Qdrant / Pinecone — detected automatically from ``uri``).
+    ``api_key`` is the connection token for the target vector DB. ``provider``
+    (``"milvus"``, ``"qdrant"`` or ``"pinecone"``) names the database; omit it to
+    let the backend detect it from ``uri``.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     uri: str
     api_key: Optional[str] = None
+    provider: Optional[Provider] = None
     timeout: int = 300
 
     @field_validator("uri")
@@ -140,32 +155,52 @@ class VectorDBConfig(BaseModel):
 
 
 class FieldMapping(BaseModel):
-    """Mapping from a source field in the flat record to a collection field.
+    """Mapping from a key of the vector-store record to a collection field.
 
-    ``source`` naming — three non-overlapping namespaces:
+    The backend writes one record per embedding item. ``source`` names one of
+    its keys:
 
-    * ``item_*``       → embedding item fields (``item_id``, ``item_content``, ...)
-    * ``chunk_*``      → parent chunk fields (``chunk_id``, ``chunk_source_file``, ...)
-    * ``<vector_name>``→ free name chosen in the Embedding request
-      (e.g. ``text_dense_bge``). This is the explicit coupling point with
+    * ``item_*``: the matched item (``item_id``, ``item_type``,
+      ``item_description``, ``item_url``).
+    * ``chunk_*``: its chunk (``chunk_id``, ``chunk_document_id``,
+      ``chunk_file_name``, ``chunk_index``, ``chunk_token_count``,
+      ``chunk_header_path``, ``chunk_pages``, ``chunk_content``).
+    * ``meta_<field>``: the document's metadata fields, from the markdown field
+      extraction run named by the chunking job's ``metadata_request_uid``.
+    * ``<vector name>``: a vector, by the ``field_name`` chosen in the
+      embedding request (e.g. ``text_dense``). This is the coupling point with
       Embedding.
 
-    ``dtype`` (optional) is the scalar dtype of the target field. When set,
-    the backend converts every value to it the same way for every provider
+    The backend also accepts the dotted paths of the chunk files
+    (``embedding_items.id``, ``content``, ``header_path``,
+    ``embedding_items.vectors.text_dense``, ``metadata.<field>``).
+    ``item_content`` and ``item_token_count`` were removed (map
+    ``chunk_content`` / ``chunk_token_count``) and are rejected.
+
+    ``dtype`` (optional) is the dtype of the target field. A scalar dtype makes
+    the backend convert every value to it the same way for every provider
     (dates to ``YYYY-MM-DD``, arrays to a list of text, ...); a value that
-    cannot be converted is stored as an empty field. Omit it to load values
-    as they are.
+    cannot be converted is stored as an empty field. Omit it to load values as
+    they are.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     name: str
     source: str
-    dtype: Optional[ScalarDType] = None
+    dtype: Optional[DType] = None
 
     @field_validator("name", "source")
     @classmethod
     def _non_empty(cls, v: str) -> str:
         if not v:
             raise ValueError("must be a non-empty string")
+        return v
+
+    @field_validator("source")
+    @classmethod
+    def _source_not_removed(cls, v: str) -> str:
+        """Refuse a record key that RAG schema v2 removed, naming what to map instead."""
+        if v in _REMOVED_RECORD_SOURCES:
+            raise ValueError(_REMOVED_RECORD_SOURCES[v])
         return v

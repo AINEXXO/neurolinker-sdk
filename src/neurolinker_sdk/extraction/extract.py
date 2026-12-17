@@ -16,13 +16,19 @@ from ..http import (
 
 
 class EnrichmentMode(str, Enum):
+    """How Picture/Table content is enriched. ``BASE`` (the only mode) writes a
+    description of each table and picture."""
+
     BASE = "base"
-    TURBO = "turbo"
 
 
 def _normalize_enrichment_mode(enrichment_mode: EnrichmentMode | str | None) -> str | None:
     if enrichment_mode is None:
         return None
+    if enrichment_mode == "turbo":
+        raise NeuroLinkerConfigError(
+            "enrichment_mode 'turbo' was removed; use 'base' (the only mode) or omit it."
+        )
     try:
         return EnrichmentMode(enrichment_mode).value
     except ValueError as exc:
@@ -60,6 +66,32 @@ def _validate_json_schema(json_schema: Any) -> None:
         )
     if not json_schema:
         raise NeuroLinkerConfigError("json_schema cannot be empty.")
+
+
+# Namespaces of a vector-store record. A markdown field extraction's fields
+# reach each chunk record as ``meta_<field>``, so a top-level field may not
+# start with one of them (checked case-insensitively, as the backend does).
+_RECORD_PREFIXES = ("item_", "chunk_", "meta_")
+
+
+def _validate_metadata_field_names(json_schema: Dict[str, Any]) -> None:
+    """Reject top-level schema properties that use a record namespace.
+
+    Raises:
+        NeuroLinkerConfigError: A top-level property name starts with ``item_``,
+            ``chunk_`` or ``meta_`` (any case). Nested properties are not checked:
+            they never become record fields.
+    """
+    properties = json_schema.get("properties")
+    if not isinstance(properties, dict):
+        return
+    for key in properties:
+        prefix = next((p for p in _RECORD_PREFIXES if str(key).lower().startswith(p)), None)
+        if prefix:
+            raise NeuroLinkerConfigError(
+                f"$.properties.{key}: names starting with '{prefix}' are reserved for the "
+                "fields Neurolinker adds to each chunk record. Rename the field."
+            )
 
 
 def _markdown_targets_payload(
@@ -113,10 +145,9 @@ class ExtractResource:
             (or carry optional keys like ``enrichment_mode``).
           - If providing URLs in 'form', then 'documents' must be an empty list: [].
 
-        ``enrichment_mode`` selects how Picture/Table content is enriched:
-        ``"base"`` (default backend) for description only, ``"turbo"`` for description plus
-        extracted_text and legend with surrounding-page context. Omit (``None``) to let
-        the backend pick its default.
+        ``enrichment_mode`` selects how Picture/Table content is enriched. The only
+        mode is ``"base"``: a description of each table and picture. Omit (``None``)
+        to use the backend default (``"base"``).
 
         ``table_reread`` re-reads every page that has a table or a chart with a large
         vision model and keeps its reading of those tables and chart data: more
@@ -222,9 +253,16 @@ class ExtractResource:
         :func:`neurolinker_sdk.extract_markdown_document_ids`. Source documents
         rejected at submit (not a completed full extraction, not owned, …) are
         listed in the response's ``skipped``.
+
+        The fields become each chunk's ``metadata`` when the run is named by a
+        chunking job's ``metadata_request_uid``, and reach the vector store as
+        ``meta_<field>``. So a top-level field name may not start with ``item_``,
+        ``chunk_`` or ``meta_`` (any case): such a schema raises
+        :class:`NeuroLinkerConfigError` before the call.
         """
         targets = _markdown_targets_payload(document_ids, bucket_uid)
         _validate_json_schema(json_schema)
+        _validate_metadata_field_names(json_schema)
 
         url = _build_url(self._base_url, "/v1/extract-fields-from-markdown")
         payload: Dict[str, Any] = {**targets, "json_schema": json_schema}
@@ -277,8 +315,8 @@ class AsyncExtractResource:
         """
         Async version of ExtractResource.extract().
         Enforces the same request contract described in the sync method.
-        ``enrichment_mode`` selects ``"base"`` (description only) or ``"turbo"``
-        (description + extracted_text + legend with neighbouring-page context).
+        ``enrichment_mode`` is ``"base"`` (a description of each table and picture),
+        the only mode.
         ``table_reread`` toggles the table and chart re-read (backend default ``True``).
         """
         has_docs = bool(documents)
@@ -354,6 +392,7 @@ class AsyncExtractResource:
         """Async version of :meth:`ExtractResource.extract_fields_from_markdown`."""
         targets = _markdown_targets_payload(document_ids, bucket_uid)
         _validate_json_schema(json_schema)
+        _validate_metadata_field_names(json_schema)
 
         url = _build_url(self._base_url, "/v1/extract-fields-from-markdown")
         payload: Dict[str, Any] = {**targets, "json_schema": json_schema}

@@ -47,7 +47,12 @@ class TokenizerConfig(BaseModel):
 
 
 class _CommonChunkingOptions(BaseModel):
-    """Options valid for every chunking method. Omitted values use the server defaults."""
+    """Options valid for every chunking method. Omitted values use the server defaults.
+
+    ``metadata_request_uid`` names a markdown field extraction run on the bucket:
+    each chunk gets its document's fields as ``metadata``, and the vector load
+    gives them to every record as ``meta_<field>``.
+    """
 
     model_config = ConfigDict(extra="forbid")
 

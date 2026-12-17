@@ -69,7 +69,7 @@ def _vdb_config() -> VectorDBConfig:
 def _field_mappings() -> list[FieldMapping]:
     return [
         FieldMapping(name="chunk_id", source="item_id"),
-        FieldMapping(name="content", source="item_content"),
+        FieldMapping(name="content", source="chunk_content"),
         # ``text_dense_e2e`` matches the ``vector_name`` used in the embedding
         # E2E test — the two tests share the same bucket conventions.
         FieldMapping(name="text_dense", source="text_dense_e2e"),

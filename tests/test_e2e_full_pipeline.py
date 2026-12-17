@@ -160,7 +160,7 @@ def test_e2e_full_pipeline_sync() -> None:
                 collection_name=COLLECTION_NAME,
                 field_mappings=[
                     FieldMapping(name="chunk_id", source="item_id"),
-                    FieldMapping(name="content", source="item_content"),
+                    FieldMapping(name="content", source="chunk_content"),
                     FieldMapping(name="text_dense", source="text_dense_e2e"),
                 ],
                 vector_db_config=vdb,
