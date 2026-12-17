@@ -8,6 +8,7 @@ from .evaluation.tracking import (
     retriever,
 )
 from .extraction.documents import ContentType, SummaryType
+from .extraction.extract import TableRereadMode
 from .extraction.helpers import (
     extract_document_ids,
     extract_markdown_document_ids,
@@ -21,6 +22,7 @@ __all__ = [
     "NeuroLinkerConfigError",
     "ContentType",
     "SummaryType",
+    "TableRereadMode",
     "extract_request_uid",
     "extract_document_ids",
     "extract_markdown_document_ids",
