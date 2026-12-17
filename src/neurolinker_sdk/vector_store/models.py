@@ -4,6 +4,8 @@ from typing import Any, Dict, List, Literal, Optional, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from ..errors import NeuroLinkerConfigError
+
 # Abstract dtypes accepted by the backend collection schema. The concrete
 # provider (Milvus/Qdrant/Pinecone) translates these to native types.
 # Scalar dtypes: ``date`` is an ISO ``YYYY-MM-DD`` string, ``array`` a list of
@@ -134,9 +136,12 @@ class CollectionSchema(BaseModel):
 class VectorDBConfig(BaseModel):
     """Vector database connection configuration.
 
-    ``api_key`` is the connection token for the target vector DB. ``provider``
-    (``"milvus"``, ``"qdrant"`` or ``"pinecone"``) names the database; omit it to
-    let the backend detect it from ``uri``.
+    ``uri`` is the cluster endpoint and ``api_key`` its connection token.
+    ``provider`` (``"milvus"``, ``"qdrant"`` or ``"pinecone"``) names the
+    database; omit it to let the backend detect it from ``uri``. ``namespace`` is
+    the Milvus database or the Pinecone namespace (Qdrant: leave it empty). The
+    ``database`` argument of ``collections.create`` and ``jobs.create`` is its
+    older name; give at most one of them.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -144,6 +149,7 @@ class VectorDBConfig(BaseModel):
     uri: str
     api_key: Optional[str] = None
     provider: Optional[Provider] = None
+    namespace: Optional[str] = None
     timeout: int = 300
 
     @field_validator("uri")
@@ -204,3 +210,55 @@ class FieldMapping(BaseModel):
         if v in _REMOVED_RECORD_SOURCES:
             raise ValueError(_REMOVED_RECORD_SOURCES[v])
         return v
+
+
+def resolve_namespace(vector_db_config: Dict[str, Any], database: Optional[str]) -> Dict[str, Any]:
+    """Merge the older ``database`` argument into ``vector_db_config["namespace"]``.
+
+    Args:
+        vector_db_config: A validated, dumped :class:`VectorDBConfig`.
+        database: The ``database`` argument of the call (``""`` when not given).
+
+    Returns:
+        A copy of ``vector_db_config`` whose ``namespace`` is the one given, or
+        absent when neither was given.
+
+    Raises:
+        NeuroLinkerConfigError: Both are given with different values.
+    """
+    namespace = vector_db_config.get("namespace") or ""
+    legacy = database or ""
+    if namespace and legacy and namespace != legacy:
+        raise NeuroLinkerConfigError(
+            f"Give the database once: vector_db_config.namespace is '{namespace}' "
+            f"but database is '{legacy}'."
+        )
+    out = {k: v for k, v in vector_db_config.items() if k != "namespace"}
+    if namespace or legacy:
+        out["namespace"] = namespace or legacy
+    return out
+
+
+def vector_db_config_payload(vector_db_config: Dict[str, Any]) -> Dict[str, Any]:
+    """The backend's ``vector_db_config`` wire shape: ``uri`` is sent as ``endpoint``."""
+    out: Dict[str, Any] = {
+        "endpoint": vector_db_config["uri"],
+        "timeout": vector_db_config.get("timeout", 300),
+    }
+    for key in ("provider", "api_key"):
+        if vector_db_config.get(key) is not None:
+            out[key] = vector_db_config[key]
+    if vector_db_config.get("namespace"):
+        out["namespace"] = vector_db_config["namespace"]
+    return out
+
+
+def field_mapping_payload(mapping: Dict[str, Any]) -> Dict[str, Any]:
+    """The backend's field mapping wire shape: ``destination_field`` / ``source_field``."""
+    out: Dict[str, Any] = {
+        "destination_field": mapping["name"],
+        "source_field": mapping["source"],
+    }
+    if mapping.get("dtype") is not None:
+        out["dtype"] = mapping["dtype"]
+    return out

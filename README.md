@@ -506,13 +506,13 @@ Bring your own cluster — the SDK upserts your embeddings into a collection on 
 - Qdrant
 - Pinecone
 
-The provider is detected from the URI of your cluster; set `provider` (`"milvus"`, `"qdrant"` or `"pinecone"`) on `VectorDBConfig` only to name it explicitly. Supply the URI and the cluster's connection token as `api_key` on `VectorDBConfig`. The same `VectorDBConfig` is used by both `collections.create(...)` and `jobs.create(...)`.
+The provider is detected from the URI of your cluster; set `provider` (`"milvus"`, `"qdrant"` or `"pinecone"`) on `VectorDBConfig` only to name it explicitly. Supply the URI and the cluster's connection token as `api_key` on `VectorDBConfig`. `namespace` (optional) is the Milvus database or the Pinecone namespace; Qdrant requires it empty. The same `VectorDBConfig` is used by both `collections.create(...)` and `jobs.create(...)`.
 
 - `client.vector_store.collections.create(collection={...}, vector_db_config={...}, database="")`
-Create a vector-store collection. Idempotent — returns `already_existed=true` if it already exists. `collection` accepts a `CollectionSchema` (or dict). `vector_db_config` is a `VectorDBConfig` (or dict) selecting the backend and its connection details. `database` is optional and provider-specific — set it according to your provider's documentation; Qdrant requires it empty.
+Create a vector-store collection. Idempotent - returns `already_existed=true` if it already exists. `collection` accepts a `CollectionSchema` (or dict). `vector_db_config` is a `VectorDBConfig` (or dict) selecting the backend and its connection details. `database` is the older name of `VectorDBConfig.namespace` and is sent as it: give at most one of them (the same value in both is fine, two different values raise `NeuroLinkerConfigError`).
 
 - `client.vector_store.jobs.create(bucket_uid, collection_name, field_mappings=[...], vector_db_config=..., database="")`
-Submit a vector-load job — reads the embedding output for `bucket_uid` and writes it into `collection_name`. `field_mappings` describes how chunk fields map to collection fields. `database` follows the same rule as above.
+Submit a vector-load job - reads the embedding output for `bucket_uid` and writes it into `collection_name`. `field_mappings` describes how record keys map to collection fields. `database` follows the same rule as above. The SDK sends the backend's schema v2 load request (`{bucket_uid, settings: {collection_name, vector_db_config, field_mappings}}`, with `destination_field` / `source_field` mappings and `uri` as `endpoint`); you keep writing `name`, `source` and `uri`.
 
 - `client.vector_store.jobs.get(bucket_uid, job_uid)`
 Retrieve the current state of a vector-load job.
