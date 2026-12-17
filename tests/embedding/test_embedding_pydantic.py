@@ -83,7 +83,7 @@ def test_content_rejects_unsupported_tables_alias() -> None:
     with pytest.raises(ValidationError):
         Content(
             content_type="tables",
-            inputs=["data", "description"],
+            inputs=["content", "description"],
             vectors=[
                 EmbeddingVector(
                     vector_type="dense",
@@ -136,7 +136,7 @@ def test_content_rejects_empty_vectors_list() -> None:
 def test_content_builds_with_multiple_vectors() -> None:
     content = Content(
         content_type="image",
-        inputs=["image_base64", "description"],
+        inputs=["description", "content", "header_path"],
         vectors=[
             EmbeddingVector(
                 vector_type="dense",
@@ -176,3 +176,71 @@ def test_content_requires_at_least_one_input(inputs: list[str] | None) -> None:
         payload["inputs"] = inputs
     with pytest.raises(ValidationError):
         Content.model_validate(payload)
+
+
+def _dense(field_name: str = "x_dense") -> EmbeddingVector:
+    return EmbeddingVector(vector_type="dense", field_name=field_name, model_name="ainexxo-bge-m3")
+
+
+@pytest.mark.parametrize("content_type", ["text", "table", "chart", "image"])
+@pytest.mark.parametrize(
+    "inputs",
+    [["content"], ["description"], ["header_path"], ["description", "content", "header_path"]],
+)
+def test_content_every_item_type_accepts_the_three_inputs(
+    content_type: str, inputs: list[str]
+) -> None:
+    """Backend v2: text, table, chart and image all take content, description, header_path."""
+    content = Content(
+        content_type=content_type,  # type: ignore[arg-type]
+        inputs=inputs,
+        vectors=[_dense()],
+    )
+    assert content.inputs == inputs
+
+
+def test_content_accepts_chart_item_type() -> None:
+    content = Content(content_type="chart", inputs=["description", "content"], vectors=[_dense()])
+    assert content.model_dump()["content_type"] == "chart"
+
+
+@pytest.mark.parametrize("content_type", ["text", "table", "chart", "image"])
+@pytest.mark.parametrize(
+    "removed", ["legend", "extracted_text", "image_base64", "data", "item_content"]
+)
+def test_content_rejects_removed_inputs(content_type: str, removed: str) -> None:
+    with pytest.raises(ValidationError) as exc:
+        Content(
+            content_type=content_type,  # type: ignore[arg-type]
+            inputs=["content", removed],
+            vectors=[_dense()],
+        )
+    message = str(exc.value)
+    assert f"Invalid inputs for content_type '{content_type}': {removed}." in message
+    assert "Allowed inputs: content, description, header_path" in message
+
+
+@pytest.mark.parametrize("content_type", ["figure", "tables", "picture", "formula"])
+def test_content_rejects_unknown_item_type(content_type: str) -> None:
+    with pytest.raises(ValidationError):
+        Content(
+            content_type=content_type,  # type: ignore[arg-type]
+            inputs=["content"],
+            vectors=[_dense()],
+        )
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["id", "content", "header_path", "file_name", "pages", "document_id", "token_count",
+     "chunk_index"],
+)
+def test_embedding_vector_rejects_chunk_record_field_names(name: str) -> None:
+    """``chunk_index`` is refused by the ``chunk_`` prefix rule first, as on the backend."""
+    with pytest.raises(ValidationError, match="reserved"):
+        _dense(name)
+
+
+@pytest.mark.parametrize("name", ["text_dense", "content_dense", "ids", "page"])
+def test_embedding_vector_accepts_names_near_chunk_fields(name: str) -> None:
+    assert _dense(name).field_name == name

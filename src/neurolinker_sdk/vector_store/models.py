@@ -4,6 +4,8 @@ from typing import Any, Dict, List, Literal, Optional, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from ..errors import NeuroLinkerConfigError
+
 # Abstract dtypes accepted by the backend collection schema. The concrete
 # provider (Milvus/Qdrant/Pinecone) translates these to native types.
 # Scalar dtypes: ``date`` is an ISO ``YYYY-MM-DD`` string, ``array`` a list of
@@ -32,6 +34,19 @@ DType = Literal[
 ]
 
 Distance = Literal["cosine", "dot", "euclidean"]
+Provider = Literal["milvus", "qdrant", "pinecone"]
+
+# Record keys that were removed in RAG schema v2, with what to map instead.
+_REMOVED_RECORD_SOURCES = {
+    "item_content": "'item_content' was removed: map 'chunk_content', the text an LLM reads.",
+    "item_token_count": "'item_token_count' was removed: map 'chunk_token_count'.",
+    "embedding_items.content": (
+        "'embedding_items.content' was removed: map 'content', the text an LLM reads."
+    ),
+    "embedding_items.token_count": (
+        "'embedding_items.token_count' was removed: map 'token_count'."
+    ),
+}
 
 
 class FieldDef(BaseModel):
@@ -121,14 +136,20 @@ class CollectionSchema(BaseModel):
 class VectorDBConfig(BaseModel):
     """Vector database connection configuration.
 
-    ``api_key`` is the connection token for the target vector DB (Milvus /
-    Qdrant / Pinecone — detected automatically from ``uri``).
+    ``uri`` is the cluster endpoint and ``api_key`` its connection token.
+    ``provider`` (``"milvus"``, ``"qdrant"`` or ``"pinecone"``) names the
+    database; omit it to let the backend detect it from ``uri``. ``namespace`` is
+    the Milvus database or the Pinecone namespace (Qdrant: leave it empty). The
+    ``database`` argument of ``collections.create`` and ``jobs.create`` is its
+    older name; give at most one of them.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     uri: str
     api_key: Optional[str] = None
+    provider: Optional[Provider] = None
+    namespace: Optional[str] = None
     timeout: int = 300
 
     @field_validator("uri")
@@ -140,28 +161,40 @@ class VectorDBConfig(BaseModel):
 
 
 class FieldMapping(BaseModel):
-    """Mapping from a source field in the flat record to a collection field.
+    """Mapping from a key of the vector-store record to a collection field.
 
-    ``source`` naming — three non-overlapping namespaces:
+    The backend writes one record per embedding item. ``source`` names one of
+    its keys:
 
-    * ``item_*``       → embedding item fields (``item_id``, ``item_content``, ...)
-    * ``chunk_*``      → parent chunk fields (``chunk_id``, ``chunk_source_file``, ...)
-    * ``<vector_name>``→ free name chosen in the Embedding request
-      (e.g. ``text_dense_bge``). This is the explicit coupling point with
+    * ``item_*``: the matched item (``item_id``, ``item_type``,
+      ``item_description``, ``item_url``).
+    * ``chunk_*``: its chunk (``chunk_id``, ``chunk_document_id``,
+      ``chunk_file_name``, ``chunk_index``, ``chunk_token_count``,
+      ``chunk_header_path``, ``chunk_pages``, ``chunk_content``).
+    * ``meta_<field>``: the document's metadata fields, from the markdown field
+      extraction run named by the chunking job's ``metadata_request_uid``.
+    * ``<vector name>``: a vector, by the ``field_name`` chosen in the
+      embedding request (e.g. ``text_dense``). This is the coupling point with
       Embedding.
 
-    ``dtype`` (optional) is the scalar dtype of the target field. When set,
-    the backend converts every value to it the same way for every provider
+    The backend also accepts the dotted paths of the chunk files
+    (``embedding_items.id``, ``content``, ``header_path``,
+    ``embedding_items.vectors.text_dense``, ``metadata.<field>``).
+    ``item_content`` and ``item_token_count`` were removed (map
+    ``chunk_content`` / ``chunk_token_count``) and are rejected.
+
+    ``dtype`` (optional) is the dtype of the target field. A scalar dtype makes
+    the backend convert every value to it the same way for every provider
     (dates to ``YYYY-MM-DD``, arrays to a list of text, ...); a value that
-    cannot be converted is stored as an empty field. Omit it to load values
-    as they are.
+    cannot be converted is stored as an empty field. Omit it to load values as
+    they are.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     name: str
     source: str
-    dtype: Optional[ScalarDType] = None
+    dtype: Optional[DType] = None
 
     @field_validator("name", "source")
     @classmethod
@@ -169,3 +202,63 @@ class FieldMapping(BaseModel):
         if not v:
             raise ValueError("must be a non-empty string")
         return v
+
+    @field_validator("source")
+    @classmethod
+    def _source_not_removed(cls, v: str) -> str:
+        """Refuse a record key that RAG schema v2 removed, naming what to map instead."""
+        if v in _REMOVED_RECORD_SOURCES:
+            raise ValueError(_REMOVED_RECORD_SOURCES[v])
+        return v
+
+
+def resolve_namespace(vector_db_config: Dict[str, Any], database: Optional[str]) -> Dict[str, Any]:
+    """Merge the older ``database`` argument into ``vector_db_config["namespace"]``.
+
+    Args:
+        vector_db_config: A validated, dumped :class:`VectorDBConfig`.
+        database: The ``database`` argument of the call (``""`` when not given).
+
+    Returns:
+        A copy of ``vector_db_config`` whose ``namespace`` is the one given, or
+        absent when neither was given.
+
+    Raises:
+        NeuroLinkerConfigError: Both are given with different values.
+    """
+    namespace = vector_db_config.get("namespace") or ""
+    legacy = database or ""
+    if namespace and legacy and namespace != legacy:
+        raise NeuroLinkerConfigError(
+            f"Give the database once: vector_db_config.namespace is '{namespace}' "
+            f"but database is '{legacy}'."
+        )
+    out = {k: v for k, v in vector_db_config.items() if k != "namespace"}
+    if namespace or legacy:
+        out["namespace"] = namespace or legacy
+    return out
+
+
+def vector_db_config_payload(vector_db_config: Dict[str, Any]) -> Dict[str, Any]:
+    """The backend's ``vector_db_config`` wire shape: ``uri`` is sent as ``endpoint``."""
+    out: Dict[str, Any] = {
+        "endpoint": vector_db_config["uri"],
+        "timeout": vector_db_config.get("timeout", 300),
+    }
+    for key in ("provider", "api_key"):
+        if vector_db_config.get(key) is not None:
+            out[key] = vector_db_config[key]
+    if vector_db_config.get("namespace"):
+        out["namespace"] = vector_db_config["namespace"]
+    return out
+
+
+def field_mapping_payload(mapping: Dict[str, Any]) -> Dict[str, Any]:
+    """The backend's field mapping wire shape: ``destination_field`` / ``source_field``."""
+    out: Dict[str, Any] = {
+        "destination_field": mapping["name"],
+        "source_field": mapping["source"],
+    }
+    if mapping.get("dtype") is not None:
+        out["dtype"] = mapping["dtype"]
+    return out

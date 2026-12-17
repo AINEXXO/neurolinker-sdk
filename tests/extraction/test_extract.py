@@ -61,26 +61,18 @@ def test_extract_urls_mode_omits_enrichment_mode_by_default() -> None:
     assert form["documents_url"] == ["https://example.com/a.pdf"]
 
 
-def test_extract_urls_mode_passes_enrichment_mode_turbo() -> None:
-    captured: dict[str, object] = {}
+def test_enrichment_mode_has_only_base() -> None:
+    assert [mode.value for mode in EnrichmentMode] == ["base"]
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        captured["content"] = request.content
-        return httpx.Response(
-            200,
-            json={"request_uid": "req-2", "status": "submitted"},
-            request=request,
-        )
 
-    with httpx.Client(transport=httpx.MockTransport(handler)) as http_client:
-        with NeuroLinker(token="nl_dummy", http_client=http_client, timeout_s=1.0) as client:
+@pytest.mark.parametrize("mode", ["turbo", "TURBO"])
+def test_extract_rejects_removed_turbo_enrichment_mode(mode: str) -> None:
+    with NeuroLinker(token="nl_dummy", timeout_s=1.0) as client:
+        with pytest.raises(NeuroLinkerConfigError, match="'base'"):
             client.extraction.extract(
                 urls=["https://example.com/a.pdf"],
-                enrichment_mode=EnrichmentMode.TURBO,
+                enrichment_mode=mode,  # type: ignore[arg-type]
             )
-
-    form = _parse_form_blob(captured["content"])
-    assert form["enrichment_mode"] == "turbo"
 
 
 def test_extract_documents_mode_passes_enrichment_mode_base() -> None:
@@ -107,7 +99,7 @@ def test_extract_documents_mode_passes_enrichment_mode_base() -> None:
 
 
 @pytest.mark.asyncio
-async def test_extract_async_passes_enrichment_mode_turbo() -> None:
+async def test_extract_async_passes_enrichment_mode_base() -> None:
     captured: dict[str, object] = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -124,11 +116,21 @@ async def test_extract_async_passes_enrichment_mode_turbo() -> None:
         ) as client:
             await client.extraction.extract(
                 urls=["https://example.com/a.pdf"],
-                enrichment_mode="turbo",
+                enrichment_mode="base",
             )
 
     form = _parse_form_blob(captured["content"])
-    assert form["enrichment_mode"] == "turbo"
+    assert form["enrichment_mode"] == "base"
+
+
+@pytest.mark.asyncio
+async def test_extract_async_rejects_removed_turbo_enrichment_mode() -> None:
+    async with AsyncNeuroLinker(token="nl_dummy", timeout_s=1.0) as client:
+        with pytest.raises(NeuroLinkerConfigError, match="'turbo' was removed"):
+            await client.extraction.extract(
+                urls=["https://example.com/a.pdf"],
+                enrichment_mode="turbo",  # type: ignore[arg-type]
+            )
 
 
 def test_extract_rejects_invalid_enrichment_mode() -> None:

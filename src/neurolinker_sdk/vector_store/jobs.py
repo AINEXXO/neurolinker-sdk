@@ -8,7 +8,13 @@ from ..errors import NeuroLinkerConfigError
 from ..http import _build_url, _json_headers, _raise_for_status
 from ..polling import wait_for_terminal_status, wait_for_terminal_status_async
 from ..validation import normalize_pydantic, normalize_pydantic_list
-from .models import FieldMapping, VectorDBConfig
+from .models import (
+    FieldMapping,
+    VectorDBConfig,
+    field_mapping_payload,
+    resolve_namespace,
+    vector_db_config_payload,
+)
 
 _TERMINAL_STATES = frozenset({"completed", "failed"})
 
@@ -25,16 +31,18 @@ def _build_load_job_payload(
     if not collection_name:
         raise NeuroLinkerConfigError("collection_name must be a non-empty string.")
 
+    mappings = normalize_pydantic_list(field_mappings, FieldMapping, label="field_mappings")
+    vdb = resolve_namespace(
+        normalize_pydantic(vector_db_config, VectorDBConfig, label="vector_db_config"),
+        database,
+    )
     return {
         "bucket_uid": bucket_uid,
-        "collection_name": collection_name,
-        "field_mappings": normalize_pydantic_list(
-            field_mappings, FieldMapping, label="field_mappings"
-        ),
-        "vector_db_config": normalize_pydantic(
-            vector_db_config, VectorDBConfig, label="vector_db_config"
-        ),
-        "database": database or "",
+        "settings": {
+            "collection_name": collection_name,
+            "vector_db_config": vector_db_config_payload(vdb),
+            "field_mappings": [field_mapping_payload(m) for m in mappings],
+        },
     }
 
 
@@ -65,7 +73,12 @@ class JobsResource:
         vector_db_config: Any,
         database: str = "",
     ) -> Dict[str, Any]:
-        """POST /v1/vector-store/jobs — start an async vector load job."""
+        """POST /v1/vector-store/jobs: start an async vector load job.
+
+        Sent in the backend's schema v2 shape ``{bucket_uid, settings:
+        {collection_name, vector_db_config, field_mappings}}``. ``database`` is
+        the older name of ``vector_db_config.namespace``; give at most one of them.
+        """
         payload = _build_load_job_payload(
             bucket_uid, collection_name, field_mappings, vector_db_config, database
         )

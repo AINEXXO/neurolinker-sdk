@@ -179,6 +179,21 @@ def test_vector_db_config_default_timeout() -> None:
     assert cfg.timeout == 300
 
 
+@pytest.mark.parametrize("provider", ["milvus", "qdrant", "pinecone"])
+def test_vector_db_config_accepts_provider(provider: str) -> None:
+    cfg = VectorDBConfig(uri="https://example", provider=provider)  # type: ignore[arg-type]
+    assert cfg.model_dump(exclude_none=True)["provider"] == provider
+
+
+def test_vector_db_config_provider_is_omitted_by_default() -> None:
+    assert "provider" not in VectorDBConfig(uri="https://example").model_dump(exclude_none=True)
+
+
+def test_vector_db_config_rejects_unknown_provider() -> None:
+    with pytest.raises(ValidationError):
+        VectorDBConfig(uri="https://example", provider="weaviate")  # type: ignore[arg-type]
+
+
 def test_vector_db_config_forbids_unknown_field() -> None:
     with pytest.raises(ValidationError):
         VectorDBConfig.model_validate({
@@ -228,10 +243,58 @@ def test_field_mapping_accepts_scalar_dtypes(dtype: str) -> None:
     }
 
 
-@pytest.mark.parametrize("dtype", ["VARCHAR", "dense_vector", "sparse_vector"])
-def test_field_mapping_rejects_non_scalar_dtype(dtype: str) -> None:
+@pytest.mark.parametrize("dtype", ["dense_vector", "sparse_vector"])
+def test_field_mapping_accepts_vector_dtypes(dtype: str) -> None:
+    """Backend v2 accepts a vector dtype on a mapping too."""
+    mapping = FieldMapping(name="v", source="text_dense", dtype=dtype)  # type: ignore[arg-type]
+    assert mapping.model_dump(exclude_none=True)["dtype"] == dtype
+
+
+@pytest.mark.parametrize("dtype", ["VARCHAR", "vector", "string"])
+def test_field_mapping_rejects_unknown_dtype(dtype: str) -> None:
     with pytest.raises(ValidationError):
         FieldMapping(name="x", source="item_id", dtype=dtype)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("source", "instead"),
+    [
+        ("item_content", "chunk_content"),
+        ("item_token_count", "chunk_token_count"),
+        ("embedding_items.content", "'content'"),
+        ("embedding_items.token_count", "'token_count'"),
+    ],
+)
+def test_field_mapping_rejects_removed_sources(source: str, instead: str) -> None:
+    with pytest.raises(ValidationError, match=f"'{source}' was removed: map .*{instead}"):
+        FieldMapping(name="x", source=source)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "item_id",
+        "item_type",
+        "item_description",
+        "item_url",
+        "chunk_content",
+        "chunk_document_id",
+        "chunk_file_name",
+        "chunk_index",
+        "chunk_token_count",
+        "chunk_header_path",
+        "chunk_pages",
+        "meta_brand",
+        "text_dense",
+        "embedding_items.id",
+        "embedding_items.vectors.text_dense",
+        "metadata.brand",
+        "content",
+        "header_path",
+    ],
+)
+def test_field_mapping_accepts_v2_record_keys(source: str) -> None:
+    assert FieldMapping(name="x", source=source).source == source
 
 
 def test_field_mapping_dtype_is_omitted_by_default() -> None:

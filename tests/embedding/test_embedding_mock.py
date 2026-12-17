@@ -184,7 +184,7 @@ def test_create_job_with_multi_vector_sync() -> None:
                     ),
                     Content(
                         content_type="image",
-                        inputs=["image_base64", "description"],
+                        inputs=["description", "content", "header_path"],
                         vectors=[
                             EmbeddingVector(
                                 vector_type="dense",
@@ -304,7 +304,7 @@ async def test_create_job_with_multi_modal_async() -> None:
         ),
         Content(
             content_type="image",
-            inputs=["image_base64", "description"],
+            inputs=["description", "content", "header_path"],
             vectors=[
                 EmbeddingVector(
                     vector_type="dense",
