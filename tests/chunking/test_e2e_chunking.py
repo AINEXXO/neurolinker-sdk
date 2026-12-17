@@ -1,5 +1,3 @@
-import os
-
 import pytest
 
 from neurolinker_sdk import AsyncNeuroLinker, NeuroLinker
@@ -9,17 +7,9 @@ from neurolinker_sdk.polling import (
     wait_for_terminal_status_async,
 )
 
-TOKEN = os.getenv("NEUROLINKER_API_KEY")
-BUCKET_UID = os.getenv("NEUROLINKER_TEST_BUCKET_UID")
-
 # Strict: a "pending" must not satisfy the wait — we want to actually verify
 # byte-level outputs of a completed job.
 _STRICT_TERMINAL = frozenset({"completed", "failed"})
-
-pytestmark = pytest.mark.skipif(
-    not TOKEN or not BUCKET_UID,
-    reason="Set NEUROLINKER_API_KEY and NEUROLINKER_TEST_BUCKET_UID to run this E2E test.",
-)
 
 
 def _extract_status(payload: dict) -> str | None:
@@ -27,7 +17,7 @@ def _extract_status(payload: dict) -> str | None:
     return s if isinstance(s, str) else None
 
 
-def test_e2e_chunking_full_flow_sync() -> None:
+def test_e2e_chunking_full_flow_sync(live_bucket: str) -> None:
     """
     Sync end-to-end chunking flow:
       1) submit job with a Pydantic config
@@ -38,7 +28,7 @@ def test_e2e_chunking_full_flow_sync() -> None:
     with NeuroLinker.from_env() as client:
         # 1) submit
         submit = client.chunking.jobs.create(
-            bucket_uid=BUCKET_UID,
+            bucket_uid=live_bucket,
             chunking=ByTitleConfig(chunk_size=512, min_chunk_size=100),
         )
         job_uid = submit.get("job_uid")
@@ -47,7 +37,7 @@ def test_e2e_chunking_full_flow_sync() -> None:
 
         # 2) strict wait
         final = wait_for_terminal_status(
-            fetch_status=lambda: client.chunking.jobs.get(BUCKET_UID, job_uid),
+            fetch_status=lambda: client.chunking.jobs.get(live_bucket, job_uid),
             extract_status=_extract_status,
             timeout_s=540.0,
             poll_interval_s=2.0,
@@ -59,12 +49,12 @@ def test_e2e_chunking_full_flow_sync() -> None:
         assert final.get("status") == "completed", f"Job not completed: {final}"
 
         # 3) analyze
-        analyze = client.chunking.analyze(BUCKET_UID)
+        analyze = client.chunking.analyze(live_bucket)
         assert isinstance(analyze, dict)
         assert analyze.get("success") is True
 
         # 4) results — real bytes verification, no longer gated behind a soft if
-        files = client.chunking.results(BUCKET_UID)
+        files = client.chunking.results(live_bucket)
         assert isinstance(files, dict)
         assert files, f"Expected non-empty files dict on completed job, got: {files}"
         for name, content in files.items():
@@ -77,11 +67,11 @@ def test_e2e_chunking_full_flow_sync() -> None:
 
 
 @pytest.mark.asyncio
-async def test_e2e_chunking_full_flow_async() -> None:
+async def test_e2e_chunking_full_flow_async(live_bucket: str) -> None:
     """Async equivalent of the full chunking flow."""
     async with AsyncNeuroLinker.from_env() as client:
         submit = await client.chunking.jobs.create(
-            bucket_uid=BUCKET_UID,
+            bucket_uid=live_bucket,
             chunking=ByTitleConfig(chunk_size=512, min_chunk_size=100),
         )
         job_uid = submit.get("job_uid")
@@ -89,7 +79,7 @@ async def test_e2e_chunking_full_flow_async() -> None:
         print(f"[chunking e2e async] submitted job {job_uid}")
 
         async def _fetch() -> dict:
-            return await client.chunking.jobs.get(BUCKET_UID, job_uid)
+            return await client.chunking.jobs.get(live_bucket, job_uid)
 
         final = await wait_for_terminal_status_async(
             fetch_status=_fetch,
@@ -103,11 +93,11 @@ async def test_e2e_chunking_full_flow_async() -> None:
         print(f"[chunking e2e async] final status: {final.get('status')}")
         assert final.get("status") == "completed", f"Job not completed: {final}"
 
-        analyze = await client.chunking.analyze(BUCKET_UID)
+        analyze = await client.chunking.analyze(live_bucket)
         assert isinstance(analyze, dict)
         assert analyze.get("success") is True
 
-        files = await client.chunking.results(BUCKET_UID)
+        files = await client.chunking.results(live_bucket)
         assert isinstance(files, dict)
         assert files
         for name, content in files.items():

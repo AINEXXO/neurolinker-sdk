@@ -1,27 +1,14 @@
-"""E2E (live API): full extraction with ``table_reread=False``, then markdown
-field extraction over a whole bucket, then removing the document from the
-bucket. Skipped unless the env vars below are set."""
+"""Live: markdown field extraction over a whole bucket, then removing the
+document from the bucket. Uses the session's shared extraction."""
 
 from __future__ import annotations
 
-import os
 import uuid
-
-import pytest
 
 from neurolinker_sdk import (
     NeuroLinker,
-    extract_document_ids,
     extract_markdown_document_ids,
     extract_request_uid,
-)
-
-TOKEN = os.getenv("NEUROLINKER_API_KEY")
-PDF_URL = os.getenv("NEUROLINKER_TEST_PDF_URL")
-
-pytestmark = pytest.mark.skipif(
-    not (TOKEN and PDF_URL),
-    reason="Set NEUROLINKER_API_KEY and NEUROLINKER_TEST_PDF_URL to run this E2E test.",
 )
 
 SCHEMA = {
@@ -30,20 +17,12 @@ SCHEMA = {
 }
 
 
-def test_e2e_markdown_fields_by_bucket_and_remove_document_sync() -> None:
+def test_e2e_markdown_fields_by_bucket_and_remove_document_sync(live_extraction) -> None:
+    request_uid = live_extraction.request_uid
+    doc_uids = list(live_extraction.document_ids)
     bucket_uid = None
-
     with NeuroLinker.from_env() as client:
         try:
-            submit = client.extraction.extract(
-                urls=[PDF_URL], alias="sdk-e2e-md-bucket", table_reread=False
-            )
-            request_uid = extract_request_uid(submit)
-            final = client.extraction.wait_for_request(request_uid)
-            assert final.get("status") == "completed", f"Extraction did not complete: {final}"
-            doc_uids = extract_document_ids(final)
-            assert doc_uids
-
             created = client.management.buckets.create(
                 name=f"sdk-e2e-md-bucket-{uuid.uuid4().hex[:8]}"
             )
