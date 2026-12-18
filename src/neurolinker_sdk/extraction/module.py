@@ -6,7 +6,7 @@ import httpx
 
 from ..polling import wait_for_terminal_status, wait_for_terminal_status_async
 from .documents import AsyncDocumentsResource, DocumentsResource
-from .extract import AsyncExtractResource, EnrichmentMode, ExtractResource
+from .extract import AsyncExtractResource, EnrichmentMode, ExtractResource, TableRereadMode
 from .helpers import (
     extract_document_ids as _extract_document_ids,
 )
@@ -73,6 +73,7 @@ class ExtractionModule:
         description: Optional[str] = None,
         enrichment_mode: Optional[EnrichmentMode] = None,
         table_reread: Optional[bool] = None,
+        table_reread_mode: Optional[TableRereadMode] = None,
     ) -> Dict[str, Any]:
         return self._extract.extract(
             documents=documents,
@@ -81,6 +82,7 @@ class ExtractionModule:
             description=description,
             enrichment_mode=enrichment_mode,
             table_reread=table_reread,
+            table_reread_mode=table_reread_mode,
         )
 
     def extract_fields(
@@ -216,6 +218,7 @@ class AsyncExtractionModule:
         description: Optional[str] = None,
         enrichment_mode: Optional[EnrichmentMode] = None,
         table_reread: Optional[bool] = None,
+        table_reread_mode: Optional[TableRereadMode] = None,
     ) -> Dict[str, Any]:
         return await self._extract.extract(
             documents=documents,
@@ -224,6 +227,7 @@ class AsyncExtractionModule:
             description=description,
             enrichment_mode=enrichment_mode,
             table_reread=table_reread,
+            table_reread_mode=table_reread_mode,
         )
 
     async def extract_fields(

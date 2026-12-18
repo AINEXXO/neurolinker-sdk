@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Literal, Optional, Tuple, get_args
 
 import httpx
 
@@ -22,6 +22,13 @@ class EnrichmentMode(str, Enum):
     BASE = "base"
 
 
+# How a full extraction re-reads its tables and charts: "off" (no re-read),
+# "standard" (a large vision model re-reads every page with a table or a chart) or
+# "max" (a stronger vision model re-reads each page with a table, whole).
+TableRereadMode = Literal["off", "standard", "max"]
+_TABLE_REREAD_MODES: Tuple[str, ...] = get_args(TableRereadMode)
+
+
 def _normalize_enrichment_mode(enrichment_mode: EnrichmentMode | str | None) -> str | None:
     if enrichment_mode is None:
         return None
@@ -38,10 +45,31 @@ def _normalize_enrichment_mode(enrichment_mode: EnrichmentMode | str | None) -> 
         ) from exc
 
 
-def _validate_table_reread(table_reread: Optional[bool]) -> None:
+def _validate_table_reread(
+    table_reread: Optional[bool], table_reread_mode: Optional[TableRereadMode] = None
+) -> None:
+    """Reject a ``table_reread`` / ``table_reread_mode`` pair the backend would refuse.
+
+    Raises:
+        NeuroLinkerConfigError: ``table_reread`` is not a bool, ``table_reread_mode`` is not
+            one of ``"off"``, ``"standard"``, ``"max"``, or ``table_reread`` is ``False``
+            with a mode other than ``"off"``.
+    """
     if table_reread is not None and not isinstance(table_reread, bool):
         raise NeuroLinkerConfigError(
             f"table_reread must be a bool or None, got {table_reread!r}."
+        )
+    if table_reread_mode is None:
+        return
+    if not isinstance(table_reread_mode, str) or table_reread_mode not in _TABLE_REREAD_MODES:
+        raise NeuroLinkerConfigError(
+            f"table_reread_mode must be one of {_TABLE_REREAD_MODES} or None, "
+            f"got {table_reread_mode!r}."
+        )
+    if table_reread is False and table_reread_mode != "off":
+        raise NeuroLinkerConfigError(
+            f"table_reread=False cannot be combined with table_reread_mode="
+            f"{table_reread_mode!r}: pass table_reread_mode='off' or leave table_reread unset."
         )
 
 
@@ -136,6 +164,7 @@ class ExtractResource:
         description: Optional[str] = None,
         enrichment_mode: EnrichmentMode | str | None = None,
         table_reread: Optional[bool] = None,
+        table_reread_mode: Optional[TableRereadMode] = None,
     ) -> Dict[str, Any]:
         """
         POST /v1/extract
@@ -154,6 +183,21 @@ class ExtractResource:
         accurate and slower. ``False`` keeps the layout model's
         reading. Omit (``None``) to use the backend default (``True``).
 
+        ``table_reread_mode`` picks how the tables and charts are re-read:
+
+        - ``"off"``: no re-read; the layout model's reading is kept.
+        - ``"standard"``: a large vision model re-reads every page that has a table
+          or a chart (what ``table_reread=True`` runs).
+        - ``"max"``: a stronger vision model re-reads each page that has a table,
+          the whole page; the standard model covers what it leaves unread or when it
+          fails, and pages with only charts stay on the standard model. Best for
+          dense or complex tables (merged cells, multi-level headers, long numeric
+          grids). It can take longer and may be billed differently from ``"standard"``.
+
+        Omit (``None``) to let ``table_reread`` decide (``"standard"`` when it is
+        ``True`` or unset, ``"off"`` when it is ``False``). ``table_reread=False``
+        with a mode other than ``"off"`` raises :class:`NeuroLinkerConfigError`.
+
         This method enforces the contract by:
           - Rejecting mixed usage (documents + urls)
           - Building the form JSON consistently across both modes
@@ -162,7 +206,7 @@ class ExtractResource:
         has_urls = bool(urls)
         _validate_submit_modes(has_docs=has_docs, has_urls=has_urls, method_label="extract")
         enrichment_mode_value = _normalize_enrichment_mode(enrichment_mode)
-        _validate_table_reread(table_reread)
+        _validate_table_reread(table_reread, table_reread_mode)
 
         url = _build_url(self._base_url, "/v1/extract")
         headers = _json_headers(self._token)
@@ -173,6 +217,7 @@ class ExtractResource:
             description=description,
             enrichment_mode=enrichment_mode_value,
             table_reread=table_reread,
+            table_reread_mode=table_reread_mode,
         )
         data = {"form": form_json}
 
@@ -311,6 +356,7 @@ class AsyncExtractResource:
         description: Optional[str] = None,
         enrichment_mode: EnrichmentMode | str | None = None,
         table_reread: Optional[bool] = None,
+        table_reread_mode: Optional[TableRereadMode] = None,
     ) -> Dict[str, Any]:
         """
         Async version of ExtractResource.extract().
@@ -318,12 +364,14 @@ class AsyncExtractResource:
         ``enrichment_mode`` is ``"base"`` (a description of each table and picture),
         the only mode.
         ``table_reread`` toggles the table and chart re-read (backend default ``True``).
+        ``table_reread_mode`` picks ``"off"``, ``"standard"`` or ``"max"`` (see the sync
+        method); omit it to let ``table_reread`` decide.
         """
         has_docs = bool(documents)
         has_urls = bool(urls)
         _validate_submit_modes(has_docs=has_docs, has_urls=has_urls, method_label="extract")
         enrichment_mode_value = _normalize_enrichment_mode(enrichment_mode)
-        _validate_table_reread(table_reread)
+        _validate_table_reread(table_reread, table_reread_mode)
 
         url = _build_url(self._base_url, "/v1/extract")
         headers = _json_headers(self._token)
@@ -334,6 +382,7 @@ class AsyncExtractResource:
             description=description,
             enrichment_mode=enrichment_mode_value,
             table_reread=table_reread,
+            table_reread_mode=table_reread_mode,
         )
         data = {"form": form_json}
 
