@@ -4,7 +4,6 @@ import os
 import uuid
 from typing import Optional
 
-import pytest
 from live_support import EMBEDDING_FIELD, pick_text_dense_model, text_dense_embeddings
 
 from neurolinker_sdk import NeuroLinker
@@ -16,25 +15,12 @@ from neurolinker_sdk.vector_store import (
     VectorDBConfig,
 )
 
-VECTOR_DB_URI = os.getenv("NEUROLINKER_TEST_VECTOR_DB_URI")
-VECTOR_DB_API_KEY = os.getenv("NEUROLINKER_TEST_VECTOR_DB_API_KEY")
 VECTOR_DIM = int(os.getenv("NEUROLINKER_TEST_VECTOR_DIM", "1024"))
 
-# Fixed collection name — re-runs are idempotent on the vector DB side
-# (POST /collections returns ``already_existed=true``). Avoids accumulating
-# test collections on managed clusters with low limits (e.g. Zilliz free tier).
-COLLECTION_NAME = "sdk_full_e2e_stable"
 
-pytestmark = pytest.mark.skipif(
-    not (VECTOR_DB_URI and VECTOR_DB_API_KEY),
-    reason=(
-        "Set NEUROLINKER_TEST_VECTOR_DB_URI and NEUROLINKER_TEST_VECTOR_DB_API_KEY "
-        "to run this E2E test."
-    ),
-)
-
-
-def test_e2e_full_pipeline_sync(live_extraction) -> None:
+def test_e2e_full_pipeline_sync(
+    vector_db_config: VectorDBConfig, live_extraction, fresh_collection: str
+) -> None:
     """Extraction -> bucket -> chunk -> embed -> vector_store, all in one go.
 
     The extraction is the session's shared one: submitting another would add
@@ -95,10 +81,10 @@ def test_e2e_full_pipeline_sync(live_extraction) -> None:
             )
 
             # ----------------------------------------------------------------
-            # 4) Vector store — create collection (idempotent) + load job
+            # 4) Vector store — create a new collection + load job
             # ----------------------------------------------------------------
             collection = CollectionSchema(
-                name=COLLECTION_NAME,
+                name=fresh_collection,
                 description="Cross-module SDK E2E test collection",
                 fields=[
                     FieldDef(name="chunk_id", dtype="text", is_primary=True),
@@ -106,16 +92,17 @@ def test_e2e_full_pipeline_sync(live_extraction) -> None:
                     FieldDef(name="text_dense", dtype="dense_vector", dim=VECTOR_DIM),
                 ],
             )
-            vdb = VectorDBConfig(uri=VECTOR_DB_URI, api_key=VECTOR_DB_API_KEY)
+            vdb = vector_db_config
 
             create_resp = client.vector_store.collections.create(
                 collection=collection, vector_db_config=vdb
             )
             assert create_resp.get("success") is True, create_resp
+            assert create_resp.get("already_existed") is False, create_resp
 
             load_submit = client.vector_store.jobs.create(
                 bucket_uid=bucket_uid,
-                collection_name=COLLECTION_NAME,
+                collection_name=fresh_collection,
                 field_mappings=[
                     FieldMapping(name="chunk_id", source="item_id"),
                     FieldMapping(name="content", source="chunk_content"),
@@ -130,7 +117,7 @@ def test_e2e_full_pipeline_sync(live_extraction) -> None:
             assert load_final.get("status") == "completed", (
                 f"Vector-store load did not complete: {load_final}"
             )
-            assert load_final.get("collection_name") == COLLECTION_NAME
+            assert load_final.get("collection_name") == fresh_collection
         finally:
             if bucket_uid:
                 try:
