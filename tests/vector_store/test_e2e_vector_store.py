@@ -17,21 +17,11 @@ from neurolinker_sdk.vector_store import (
     VectorDBConfig,
 )
 
-VECTOR_DB_URI = os.getenv("NEUROLINKER_TEST_VECTOR_DB_URI")
-VECTOR_DB_API_KEY = os.getenv("NEUROLINKER_TEST_VECTOR_DB_API_KEY")
 VECTOR_DIM = int(os.getenv("NEUROLINKER_TEST_VECTOR_DIM", "1024"))
 
 # Strict: a "pending" must not satisfy the wait — we want to actually verify
 # the load job ran on the user's vector DB.
 _STRICT_TERMINAL = frozenset({"completed", "failed"})
-
-pytestmark = pytest.mark.skipif(
-    not (VECTOR_DB_URI and VECTOR_DB_API_KEY),
-    reason=(
-        "Set NEUROLINKER_TEST_VECTOR_DB_URI and NEUROLINKER_TEST_VECTOR_DB_API_KEY "
-        "to run this E2E test."
-    ),
-)
 
 
 def _extract_status(payload: dict) -> str | None:
@@ -39,16 +29,12 @@ def _extract_status(payload: dict) -> str | None:
     return s if isinstance(s, str) else None
 
 
-def _collection_name() -> str:
-    """Use a fixed collection name so the test is idempotent and does not
-    accumulate collections on Zilliz (free tier has a 5-collection limit).
-    The backend POST /collections endpoint is idempotent — re-creating an
-    existing collection returns success with ``already_existed=true``.
-
-    Sharing it between concurrent CI runs is safe: each run loads its own
-    per-session bucket, whose chunks have their own ids.
-    """
-    return "sdk_e2e_stable"
+def _assert_created_then_idempotent(first: dict, second: dict) -> None:
+    """The first create made the collection; the same create again is a no-op."""
+    assert first.get("success") is True, first
+    assert first.get("already_existed") is False, f"Collection existed before the test: {first}"
+    assert second.get("success") is True, second
+    assert second.get("already_existed") is True, f"Second create was not idempotent: {second}"
 
 
 def _build_collection(name: str) -> CollectionSchema:
@@ -63,10 +49,6 @@ def _build_collection(name: str) -> CollectionSchema:
     )
 
 
-def _vdb_config() -> VectorDBConfig:
-    return VectorDBConfig(uri=VECTOR_DB_URI, api_key=VECTOR_DB_API_KEY)
-
-
 def _field_mappings() -> list[FieldMapping]:
     return [
         FieldMapping(name="chunk_id", source="item_id"),
@@ -76,27 +58,27 @@ def _field_mappings() -> list[FieldMapping]:
     ]
 
 
-def test_e2e_vector_store_full_flow_sync(embedded_bucket: str) -> None:
-    name = _collection_name()
+def test_e2e_vector_store_full_flow_sync(
+    vector_db_config: VectorDBConfig, embedded_bucket: str, fresh_collection: str
+) -> None:
+    name = fresh_collection
     with NeuroLinker.from_env() as client:
-        # 1) create collection (idempotent)
-        create_resp = client.vector_store.collections.create(
-            collection=_build_collection(name),
-            vector_db_config=_vdb_config(),
+        # 1) create the collection, then create it again (idempotent)
+        first = client.vector_store.collections.create(
+            collection=_build_collection(name), vector_db_config=vector_db_config
         )
-        assert isinstance(create_resp, dict)
-        assert create_resp.get("success") is True
-        print(
-            f"[vector_store e2e] collection {name} created "
-            f"(already_existed={create_resp.get('already_existed')})"
+        second = client.vector_store.collections.create(
+            collection=_build_collection(name), vector_db_config=vector_db_config
         )
+        _assert_created_then_idempotent(first, second)
+        print(f"[vector_store e2e] collection {name} created")
 
         # 2) submit load job
         submit = client.vector_store.jobs.create(
             bucket_uid=embedded_bucket,
             collection_name=name,
             field_mappings=_field_mappings(),
-            vector_db_config=_vdb_config(),
+            vector_db_config=vector_db_config,
         )
         job_uid = submit.get("job_uid")
         assert isinstance(job_uid, str) and job_uid, f"Missing job_uid in submit response: {submit}"
@@ -121,25 +103,25 @@ def test_e2e_vector_store_full_flow_sync(embedded_bucket: str) -> None:
 
 
 @pytest.mark.asyncio
-async def test_e2e_vector_store_full_flow_async(embedded_bucket: str) -> None:
-    name = _collection_name()
+async def test_e2e_vector_store_full_flow_async(
+    vector_db_config: VectorDBConfig, embedded_bucket: str, fresh_collection: str
+) -> None:
+    name = fresh_collection
     async with AsyncNeuroLinker.from_env() as client:
-        create_resp = await client.vector_store.collections.create(
-            collection=_build_collection(name),
-            vector_db_config=_vdb_config(),
+        first = await client.vector_store.collections.create(
+            collection=_build_collection(name), vector_db_config=vector_db_config
         )
-        assert isinstance(create_resp, dict)
-        assert create_resp.get("success") is True
-        print(
-            f"[vector_store e2e async] collection {name} created "
-            f"(already_existed={create_resp.get('already_existed')})"
+        second = await client.vector_store.collections.create(
+            collection=_build_collection(name), vector_db_config=vector_db_config
         )
+        _assert_created_then_idempotent(first, second)
+        print(f"[vector_store e2e async] collection {name} created")
 
         submit = await client.vector_store.jobs.create(
             bucket_uid=embedded_bucket,
             collection_name=name,
             field_mappings=_field_mappings(),
-            vector_db_config=_vdb_config(),
+            vector_db_config=vector_db_config,
         )
         job_uid = submit.get("job_uid")
         assert isinstance(job_uid, str) and job_uid

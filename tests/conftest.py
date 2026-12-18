@@ -29,10 +29,17 @@ from dotenv import load_dotenv
 # environment at import time.
 load_dotenv()
 
-from live_support import pick_text_dense_model, text_dense_embeddings  # noqa: E402
+from live_support import (  # noqa: E402
+    drop_stale_test_collections,
+    drop_test_collection,
+    new_test_collection_name,
+    pick_text_dense_model,
+    text_dense_embeddings,
+)
 
 from neurolinker_sdk import NeuroLinker  # noqa: E402
 from neurolinker_sdk.chunking import ByTitleConfig  # noqa: E402
+from neurolinker_sdk.vector_store import VectorDBConfig  # noqa: E402
 
 E2E_TIMEOUT_S = float(os.getenv("NEUROLINKER_E2E_TIMEOUT_S", "1800"))
 
@@ -145,3 +152,31 @@ def embedded_bucket(live_extraction: LiveExtraction) -> Iterator[str]:
             _chunk(client, bucket_uid)
             _embed(client, bucket_uid)
         yield bucket_uid
+
+
+@pytest.fixture(scope="session")
+def vector_db_config() -> VectorDBConfig:
+    """The test vector DB. Drops what killed earlier runs left there."""
+    require_env("NEUROLINKER_TEST_VECTOR_DB_URI", "NEUROLINKER_TEST_VECTOR_DB_API_KEY")
+    uri = os.environ["NEUROLINKER_TEST_VECTOR_DB_URI"]
+    api_key = os.environ["NEUROLINKER_TEST_VECTOR_DB_API_KEY"]
+    try:
+        dropped = drop_stale_test_collections(uri, api_key)
+        if dropped:
+            print(f"\n[vector db] dropped stale test collections: {dropped}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"\n[vector db] could not drop stale test collections: {exc}")
+    return VectorDBConfig(uri=uri, api_key=api_key)
+
+
+@pytest.fixture
+def fresh_collection(
+    request: pytest.FixtureRequest, vector_db_config: VectorDBConfig
+) -> Iterator[str]:
+    """Name of a collection that does not exist yet; dropped after the test."""
+    name = new_test_collection_name(request.node.name)
+    yield name
+    try:
+        drop_test_collection(vector_db_config.uri, vector_db_config.api_key, name)
+    except Exception as exc:  # noqa: BLE001
+        print(f"\n[vector db] could not drop {name}: {exc}")
