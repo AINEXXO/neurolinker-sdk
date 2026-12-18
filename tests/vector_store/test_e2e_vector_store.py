@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 
 import pytest
+from live_support import EMBEDDING_FIELD
 
 from neurolinker_sdk import AsyncNeuroLinker, NeuroLinker
 from neurolinker_sdk.polling import (
@@ -16,8 +17,6 @@ from neurolinker_sdk.vector_store import (
     VectorDBConfig,
 )
 
-TOKEN = os.getenv("NEUROLINKER_API_KEY")
-BUCKET_UID = os.getenv("NEUROLINKER_TEST_BUCKET_UID")
 VECTOR_DB_URI = os.getenv("NEUROLINKER_TEST_VECTOR_DB_URI")
 VECTOR_DB_API_KEY = os.getenv("NEUROLINKER_TEST_VECTOR_DB_API_KEY")
 VECTOR_DIM = int(os.getenv("NEUROLINKER_TEST_VECTOR_DIM", "1024"))
@@ -27,10 +26,9 @@ VECTOR_DIM = int(os.getenv("NEUROLINKER_TEST_VECTOR_DIM", "1024"))
 _STRICT_TERMINAL = frozenset({"completed", "failed"})
 
 pytestmark = pytest.mark.skipif(
-    not (TOKEN and BUCKET_UID and VECTOR_DB_URI and VECTOR_DB_API_KEY),
+    not (VECTOR_DB_URI and VECTOR_DB_API_KEY),
     reason=(
-        "Set NEUROLINKER_API_KEY, NEUROLINKER_TEST_BUCKET_UID, "
-        "NEUROLINKER_TEST_VECTOR_DB_URI and NEUROLINKER_TEST_VECTOR_DB_API_KEY "
+        "Set NEUROLINKER_TEST_VECTOR_DB_URI and NEUROLINKER_TEST_VECTOR_DB_API_KEY "
         "to run this E2E test."
     ),
 )
@@ -46,6 +44,9 @@ def _collection_name() -> str:
     accumulate collections on Zilliz (free tier has a 5-collection limit).
     The backend POST /collections endpoint is idempotent — re-creating an
     existing collection returns success with ``already_existed=true``.
+
+    Sharing it between concurrent CI runs is safe: each run loads its own
+    per-session bucket, whose chunks have their own ids.
     """
     return "sdk_e2e_stable"
 
@@ -70,13 +71,12 @@ def _field_mappings() -> list[FieldMapping]:
     return [
         FieldMapping(name="chunk_id", source="item_id"),
         FieldMapping(name="content", source="chunk_content"),
-        # ``text_dense_e2e`` matches the ``vector_name`` used in the embedding
-        # E2E test — the two tests share the same bucket conventions.
-        FieldMapping(name="text_dense", source="text_dense_e2e"),
+        # The vector field written by the ``embedded_bucket`` fixture.
+        FieldMapping(name="text_dense", source=EMBEDDING_FIELD),
     ]
 
 
-def test_e2e_vector_store_full_flow_sync() -> None:
+def test_e2e_vector_store_full_flow_sync(embedded_bucket: str) -> None:
     name = _collection_name()
     with NeuroLinker.from_env() as client:
         # 1) create collection (idempotent)
@@ -93,20 +93,18 @@ def test_e2e_vector_store_full_flow_sync() -> None:
 
         # 2) submit load job
         submit = client.vector_store.jobs.create(
-            bucket_uid=BUCKET_UID,
+            bucket_uid=embedded_bucket,
             collection_name=name,
             field_mappings=_field_mappings(),
             vector_db_config=_vdb_config(),
         )
         job_uid = submit.get("job_uid")
-        assert isinstance(job_uid, str) and job_uid, (
-            f"Missing job_uid in submit response: {submit}"
-        )
+        assert isinstance(job_uid, str) and job_uid, f"Missing job_uid in submit response: {submit}"
         print(f"[vector_store e2e] submitted load job {job_uid}")
 
         # 3) strict wait
         final = wait_for_terminal_status(
-            fetch_status=lambda: client.vector_store.jobs.get(BUCKET_UID, job_uid),
+            fetch_status=lambda: client.vector_store.jobs.get(embedded_bucket, job_uid),
             extract_status=_extract_status,
             timeout_s=1100.0,
             poll_interval_s=2.0,
@@ -123,7 +121,7 @@ def test_e2e_vector_store_full_flow_sync() -> None:
 
 
 @pytest.mark.asyncio
-async def test_e2e_vector_store_full_flow_async() -> None:
+async def test_e2e_vector_store_full_flow_async(embedded_bucket: str) -> None:
     name = _collection_name()
     async with AsyncNeuroLinker.from_env() as client:
         create_resp = await client.vector_store.collections.create(
@@ -138,7 +136,7 @@ async def test_e2e_vector_store_full_flow_async() -> None:
         )
 
         submit = await client.vector_store.jobs.create(
-            bucket_uid=BUCKET_UID,
+            bucket_uid=embedded_bucket,
             collection_name=name,
             field_mappings=_field_mappings(),
             vector_db_config=_vdb_config(),
@@ -148,7 +146,7 @@ async def test_e2e_vector_store_full_flow_async() -> None:
         print(f"[vector_store e2e async] submitted load job {job_uid}")
 
         async def _fetch() -> dict:
-            return await client.vector_store.jobs.get(BUCKET_UID, job_uid)
+            return await client.vector_store.jobs.get(embedded_bucket, job_uid)
 
         final = await wait_for_terminal_status_async(
             fetch_status=_fetch,

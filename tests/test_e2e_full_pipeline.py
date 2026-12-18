@@ -2,20 +2,13 @@ from __future__ import annotations
 
 import os
 import uuid
-from typing import Any, Dict, Optional
+from typing import Optional
 
 import pytest
+from live_support import EMBEDDING_FIELD, pick_text_dense_model, text_dense_embeddings
 
-from neurolinker_sdk import (
-    NeuroLinker,
-    extract_document_ids,
-    extract_request_uid,
-)
+from neurolinker_sdk import NeuroLinker
 from neurolinker_sdk.chunking import ByTitleConfig
-from neurolinker_sdk.embedding import (
-    Content,
-    EmbeddingVector,
-)
 from neurolinker_sdk.vector_store import (
     CollectionSchema,
     FieldDef,
@@ -23,8 +16,6 @@ from neurolinker_sdk.vector_store import (
     VectorDBConfig,
 )
 
-TOKEN = os.getenv("NEUROLINKER_API_KEY")
-PDF_URL = os.getenv("NEUROLINKER_TEST_PDF_URL")
 VECTOR_DB_URI = os.getenv("NEUROLINKER_TEST_VECTOR_DB_URI")
 VECTOR_DB_API_KEY = os.getenv("NEUROLINKER_TEST_VECTOR_DB_API_KEY")
 VECTOR_DIM = int(os.getenv("NEUROLINKER_TEST_VECTOR_DIM", "1024"))
@@ -35,30 +26,20 @@ VECTOR_DIM = int(os.getenv("NEUROLINKER_TEST_VECTOR_DIM", "1024"))
 COLLECTION_NAME = "sdk_full_e2e_stable"
 
 pytestmark = pytest.mark.skipif(
-    not (TOKEN and PDF_URL and VECTOR_DB_URI and VECTOR_DB_API_KEY),
+    not (VECTOR_DB_URI and VECTOR_DB_API_KEY),
     reason=(
-        "Set NEUROLINKER_API_KEY, NEUROLINKER_TEST_PDF_URL, "
-        "NEUROLINKER_TEST_VECTOR_DB_URI and NEUROLINKER_TEST_VECTOR_DB_API_KEY "
+        "Set NEUROLINKER_TEST_VECTOR_DB_URI and NEUROLINKER_TEST_VECTOR_DB_API_KEY "
         "to run this E2E test."
     ),
 )
 
 
-def _pick_text_dense_model(client: NeuroLinker) -> Dict[str, Any]:
-    """Return the first internal model that supports text-dense embeddings."""
-    payload = client.embedding.list_models()
-    models = payload.get("models")
-    assert isinstance(models, list) and models, (
-        f"No internal embedding models returned: {payload}"
-    )
-    for m in models:
-        if "dense" in (m.get("vector_types") or []):
-            return m
-    raise AssertionError(f"No model with 'dense' vector_types in: {models}")
+def test_e2e_full_pipeline_sync(live_extraction) -> None:
+    """Extraction -> bucket -> chunk -> embed -> vector_store, all in one go.
 
-
-def test_e2e_full_pipeline_sync() -> None:
-    """Extraction -> bucket -> chunk -> embed -> vector_store, all in one go."""
+    The extraction is the session's shared one: submitting another would add
+    minutes and exercise nothing new.
+    """
     suffix = uuid.uuid4().hex[:8]
     bucket_name = f"sdk-full-e2e-{suffix}"
 
@@ -66,22 +47,11 @@ def test_e2e_full_pipeline_sync() -> None:
 
     with NeuroLinker.from_env() as client:
         try:
-            # ----------------------------------------------------------------
-            # 1) Extract a PDF
-            # ----------------------------------------------------------------
-            submit = client.extraction.extract(urls=[PDF_URL], alias="sdk-full-e2e")
-            request_uid = extract_request_uid(submit)
-            assert isinstance(request_uid, str) and request_uid
-
-            extract_final = client.extraction.wait_for_request(request_uid)
-            assert extract_final.get("status") == "completed", (
-                f"Extraction did not complete: {extract_final}"
-            )
-            doc_uids = extract_document_ids(extract_final)
-            assert doc_uids, f"No document_ids returned: {extract_final}"
+            request_uid = live_extraction.request_uid
+            doc_uids = list(live_extraction.document_ids)
 
             # ----------------------------------------------------------------
-            # 2) Bucket — create then link the extraction request
+            # 1) Bucket — create then link the extraction request
             # ----------------------------------------------------------------
             created = client.management.buckets.create(name=bucket_name)
             bucket_uid = created.get("bucket_uid")
@@ -93,7 +63,7 @@ def test_e2e_full_pipeline_sync() -> None:
             )
 
             # ----------------------------------------------------------------
-            # 3) Chunking
+            # 2) Chunking
             # ----------------------------------------------------------------
             chunk_submit = client.chunking.jobs.create(
                 bucket_uid=bucket_uid,
@@ -108,22 +78,10 @@ def test_e2e_full_pipeline_sync() -> None:
             )
 
             # ----------------------------------------------------------------
-            # 4) Embedding — internal text-dense model (no BYOK key)
+            # 3) Embedding — internal text-dense model (no BYOK key)
             # ----------------------------------------------------------------
-            model = _pick_text_dense_model(client)
-            embeddings = [
-                Content(
-                    content_type="text",
-                    inputs=["content"],
-                    vectors=[
-                        EmbeddingVector(
-                            vector_type="dense",
-                            field_name="text_dense_e2e",
-                            model_name=model["name"],
-                        ),
-                    ],
-                )
-            ]
+            model = pick_text_dense_model(client.embedding.list_models())
+            embeddings = text_dense_embeddings(model)
             embed_submit = client.embedding.jobs.create(
                 bucket_uid=bucket_uid,
                 embeddings=embeddings,
@@ -137,7 +95,7 @@ def test_e2e_full_pipeline_sync() -> None:
             )
 
             # ----------------------------------------------------------------
-            # 5) Vector store — create collection (idempotent) + load job
+            # 4) Vector store — create collection (idempotent) + load job
             # ----------------------------------------------------------------
             collection = CollectionSchema(
                 name=COLLECTION_NAME,
@@ -161,7 +119,7 @@ def test_e2e_full_pipeline_sync() -> None:
                 field_mappings=[
                     FieldMapping(name="chunk_id", source="item_id"),
                     FieldMapping(name="content", source="chunk_content"),
-                    FieldMapping(name="text_dense", source="text_dense_e2e"),
+                    FieldMapping(name="text_dense", source=EMBEDDING_FIELD),
                 ],
                 vector_db_config=vdb,
             )

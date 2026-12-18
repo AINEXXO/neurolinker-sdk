@@ -7,13 +7,12 @@ on:
     branches: [main, dev]
   workflow_dispatch: {}
 
-
 jobs:
-  tests:
+  # Every push and pull request: the whole suite without credentials.
+  # Live tests skip, so this needs no secrets, no environment and no approval.
+  unit:
     runs-on: ubuntu-latest
-
-    # IMPORTANT: collega questo job all'environment "dev"
-    environment: dev
+    timeout-minutes: 10
 
     steps:
       - name: Checkout repository
@@ -22,7 +21,6 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
-          # use the same version of local
           python-version: "3.11"
 
       - name: Install uv
@@ -33,24 +31,58 @@ jobs:
       - name: Install project (dev dependencies)
         run: uv sync --locked --dev
 
-      # optional: if you want to create a .env with some secrets
+      - name: Lint
+        run: uv run ruff check .
+
+      - name: Run unit tests
+        run: uv run pytest -rs
+
+  # Pushes to dev or main, and manual runs: the whole suite against the dev
+  # deployment. Live tests share one extraction per run (tests/conftest.py).
+  live:
+    if: github.event_name != 'pull_request'
+    needs: unit
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: dev
+    # Runs queue instead of overlapping on the shared dev backend. A newer
+    # pending run replaces an older pending one.
+    concurrency:
+      group: live-tests-dev
+      cancel-in-progress: false
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install project (dev dependencies)
+        run: uv sync --locked --dev
+
       - name: Create .env from GitHub secrets and variables
         env:
           NEUROLINKER_API_KEY: ${{ secrets.NEUROLINKER_API_KEY }}
           NEUROLINKER_TEST_VECTOR_DB_API_KEY: ${{ secrets.NEUROLINKER_TEST_VECTOR_DB_API_KEY }}
           NEUROLINKER_BASE_URL: ${{ vars.NEUROLINKER_BASE_URL }}
           NEUROLINKER_TEST_PDF_URL: ${{ vars.NEUROLINKER_TEST_PDF_URL }}
-          NEUROLINKER_TEST_BUCKET_UID: ${{ vars.NEUROLINKER_TEST_BUCKET_UID }}
           NEUROLINKER_TEST_VECTOR_DB_URI: ${{ vars.NEUROLINKER_TEST_VECTOR_DB_URI }}
         run: |
           {
             printf 'NEUROLINKER_BASE_URL=%s\n' "$NEUROLINKER_BASE_URL"
             printf 'NEUROLINKER_API_KEY=%s\n' "$NEUROLINKER_API_KEY"
             printf 'NEUROLINKER_TEST_PDF_URL=%s\n' "$NEUROLINKER_TEST_PDF_URL"
-            printf 'NEUROLINKER_TEST_BUCKET_UID=%s\n' "$NEUROLINKER_TEST_BUCKET_UID"
             printf 'NEUROLINKER_TEST_VECTOR_DB_URI=%s\n' "$NEUROLINKER_TEST_VECTOR_DB_URI"
             printf 'NEUROLINKER_TEST_VECTOR_DB_API_KEY=%s\n' "$NEUROLINKER_TEST_VECTOR_DB_API_KEY"
           } > .env
 
-      - name: Run tests
-        run: uv run pytest
+      - name: Run live tests
+        run: uv run pytest -rs
