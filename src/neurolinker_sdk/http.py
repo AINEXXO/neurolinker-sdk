@@ -66,6 +66,7 @@ def _encode_form_payload(
     json_schema: Optional[Dict[str, Any]] = None,
     enrichment_mode: Optional[str] = None,
     table_reread: Optional[bool] = None,
+    table_reread_mode: Optional[str] = None,
 ) -> str:
     """Build the JSON payload sent in the ``form`` field for multipart submissions.
 
@@ -80,6 +81,8 @@ def _encode_form_payload(
       Only relevant for ``/v1/extract``; omitted when ``None`` so the backend uses its default.
     - ``table_reread``: optional table and chart re-read switch. Only relevant for
       ``/v1/extract``; omitted when ``None`` so the backend uses its default (``True``).
+    - ``table_reread_mode``: optional re-read mode (``"off"`` | ``"standard"`` | ``"max"``).
+      Only relevant for ``/v1/extract``; omitted when ``None`` so ``table_reread`` decides.
     """
     payload: Dict[str, Any] = {}
 
@@ -95,5 +98,7 @@ def _encode_form_payload(
         payload["enrichment_mode"] = enrichment_mode
     if table_reread is not None:
         payload["table_reread"] = table_reread
+    if table_reread_mode is not None:
+        payload["table_reread_mode"] = table_reread_mode
 
     return json.dumps(payload)
