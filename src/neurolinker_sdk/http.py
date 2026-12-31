@@ -1,11 +1,50 @@
 from __future__ import annotations
 
 import json
+import math
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any, Dict, Optional, Tuple
 
 import httpx
 
 from .errors import NeuroLinkerAPIError
+
+
+def parse_retry_after(value: Optional[str]) -> Optional[float]:
+    """Parse an HTTP ``Retry-After`` header into seconds.
+
+    Supports both delta-seconds and HTTP-date forms. Missing, negative or
+    malformed values return None so callers can fall back to bounded backoff.
+
+    Args:
+        value: Raw header value.
+
+    Returns:
+        Delay in seconds, or None when invalid.
+    """
+    if value is None:
+        return None
+    raw = str(value).strip()
+    if not raw:
+        return None
+    try:
+        seconds = float(raw)
+        if math.isfinite(seconds) and seconds >= 0:
+            return seconds
+        return None
+    except ValueError:
+        pass
+    try:
+        when = parsedate_to_datetime(raw)
+        if when is None:
+            return None
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        delta = (when - datetime.now(timezone.utc)).total_seconds()
+        return max(0.0, delta)
+    except (TypeError, ValueError, OverflowError):
+        return None
 
 
 def _raise_for_status(resp: httpx.Response) -> None:
@@ -19,12 +58,14 @@ def _raise_for_status(resp: httpx.Response) -> None:
     except Exception:
         parsed = None
 
+    retry_after = parse_retry_after(resp.headers.get("Retry-After"))
     raise NeuroLinkerAPIError(
         status_code=resp.status_code,
         method=resp.request.method,
         url=str(resp.request.url),
         response_text=text,
         response_json=parsed,
+        retry_after=retry_after,
     )
 
 
